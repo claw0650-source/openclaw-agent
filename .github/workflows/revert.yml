@@ -1,0 +1,71 @@
+# revert.yml - workflow_dispatch ONLY - creates a git revert commit then deploys
+# Never triggered automatically. Only manual dispatch from GitHub UI or API.
+
+name: Revert and Redeploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: 'Commit SHA to revert (defaults to HEAD~1)'
+        required: false
+        default: ''
+      reason:
+        description: 'Reason for revert (logged to MEMORY.md)'
+        required: false
+        default: 'Manual revert triggered'
+
+jobs:
+  revert:
+    name: Git Revert + Redeploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          token: ${{ secrets.GH_PAT }}
+
+      - name: Configure git
+        run: |
+          git config user.name "openclaw-bot"
+          git config user.email "openclaw-bot@users.noreply.github.com"
+
+      - name: Determine commit to revert
+        id: target
+        run: |
+          if [ -n "${{ github.event.inputs.commit_sha }}" ]; then
+            TARGET="${{ github.event.inputs.commit_sha }}"
+          else
+            TARGET=$(git rev-parse HEAD~1)
+          fi
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+          echo "Reverting commit: $TARGET"
+          git log --oneline -5
+
+      - name: Create revert commit
+        run: |
+          git revert --no-edit ${{ steps.target.outputs.target }}
+          git push origin main
+          echo "Revert commit pushed to main"
+
+      - name: Wait for deploy.yml to trigger
+        run: |
+          echo "Revert pushed. deploy.yml will trigger automatically on push to main."
+          echo "Waiting 10s for Actions to register..."
+          sleep 10
+
+      - name: Notify Telegram
+        continue-on-error: true
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+          TARGET: ${{ steps.target.outputs.target }}
+          REASON: ${{ github.event.inputs.reason }}
+        run: |
+          python3 scripts/notify_telegram.py warn \
+            "[REVERT] Revert commit pushed. Target: $TARGET. Reason: $REASON. deploy.yml will redeploy openclaw."
