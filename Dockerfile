@@ -1,27 +1,39 @@
-# LLM Worker Space - Qwen3-8B via llama.cpp
-# HuggingFace Space Dockerfile
-# Port 7860 exposed externally, llama-server runs on 8080 with Nginx auth wrapper
+FROM ubuntu:22.04
 
-FROM ghcr.io/ggerganov/llama.cpp:server
+ENV DEBIAN_FRONTEND=noninteractive
 
-# Set working directory
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    cmake \
+    curl \
+    git \
+    python3-pip \
+    nginx \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip3 install huggingface_hub
+
 WORKDIR /app
 
-# Download model at build time (not runtime)
-RUN huggingface-cli download bartowski/Qwen3-8B-GGUF Qwen3-8B-Q4_K_M.gguf --local-dir /models
+RUN git clone https://github.com/ggerganov/llama.cpp.git && \
+    cd llama.cpp && \
+    cmake -B build && \
+    cmake --build build --config Release -j$(nproc) && \
+    cp build/bin/llama-server /usr/local/bin/
 
-# Install nginx for auth wrapper
-RUN apt-get update && apt-get install -y nginx && rm -rf /var/lib/apt/lists/*
+RUN huggingface-cli download bartowski/Qwen3-8B-GGUF Qwen3-8B-Q4_K_M.gguf \
+    --local-dir /models \
+    --local-dir-use-symlinks False
 
-# Nginx config - checks X-Worker-Token header before proxying to llama-server
 COPY nginx.conf /etc/nginx/nginx.conf
 
-# Expose port 7860 (HF requirement)
 EXPOSE 7860
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
     CMD curl -f http://localhost:8080/health || exit 1
 
-# Start nginx (which proxies to llama-server)
-CMD service nginx start && llama-server --model /models/Qwen3-8B-Q4_K_M.gguf --port 8080 --host 0.0.0.0 --ctx-size 32768
+CMD service nginx start && llama-server \
+    --model /models/Qwen3-8B-Q4_K_M.gguf \
+    --port 8080 \
+    --host 0.0.0.0 \
+    --ctx-size 32768
