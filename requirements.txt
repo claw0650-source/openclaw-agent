@@ -1,0 +1,2 @@
+# LLM Worker - requirements.txt
+# No additional Python dependencies - llama.cpp server is standalone
