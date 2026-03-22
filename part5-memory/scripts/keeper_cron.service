@@ -1,0 +1,14 @@
+[Unit]
+Description=OpenClaw KEEPER Memory Compression Service
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/openclaw/part5-memory/scripts/keeper_cron.py
+WorkingDirectory=/opt/openclaw/part5-memory
+EnvironmentFile=/etc/environment
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,155 @@
+# validate-pr.yml - PR opened/synchronized -> extract SPACE_URL -> doctor validates
+# Pass: auto-merge | Fail: close PR + delete HF Space + comment with test results
+
+name: Validate PR via Doctor
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - main
+
+permissions:
+  pull-requests: write
+  contents: write
+
+jobs:
+  doctor-validate:
+    name: Doctor Space Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install requests huggingface_hub
+
+      - name: Extract SPACE_URL from PR body
+        id: extract
+        run: |
+          # Read PR body from env to avoid shell injection
+          PR_BODY=$(cat << 'PREOF'
+          ${{ github.event.pull_request.body }}
+          PREOF
+          )
+          SPACE_URL=$(printf '%s' "${{ github.event.pull_request.body }}" | grep -E '^SPACE_URL=https://' | head -1 | sed 's/^SPACE_URL=//')
+          if [ -z "$SPACE_URL" ]; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "space_url=" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "space_url=$SPACE_URL" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fail early if no SPACE_URL found
+        if: steps.extract.outputs.found == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          gh pr comment "${{ github.event.pull_request.number }}" \
+            --body "**Doctor Validation FAILED** - PR body must contain a line: \`SPACE_URL=https://...\`"
+          gh pr close "${{ github.event.pull_request.number }}"
+          exit 1
+
+      - name: Run doctor validation (polls up to 20 min)
+        id: doctor
+        env:
+          DOCTOR_SPACE_URL: ${{ secrets.DOCTOR_SPACE_URL }}
+          WORKER_SECRET: ${{ secrets.WORKER_SECRET }}
+        run: |
+          python3 scripts/doctor_client.py \
+            --doctor-url "$DOCTOR_SPACE_URL" \
+            --space-url "${{ steps.extract.outputs.space_url }}" \
+            --pr-number "${{ github.event.pull_request.number }}" \
+            --github-repo "${{ github.repository }}" \
+            --output-file /tmp/doctor_result.json
+
+      - name: Parse doctor result
+        id: result
+        run: |
+          if [ -f /tmp/doctor_result.json ]; then
+            PASSED=$(python3 -c "import json,sys; d=json.load(open('/tmp/doctor_result.json')); sys.stdout.write(str(d.get('passed',False)).lower())")
+            python3 -c "import json; d=json.load(open('/tmp/doctor_result.json')); print(d.get('summary',''))" > /tmp/doctor_summary.txt
+            python3 -c "import json; d=json.load(open('/tmp/doctor_result.json')); print(d.get('table','No test table available'))" > /tmp/doctor_table.txt
+          else
+            PASSED=false
+            echo "Doctor client did not produce result" > /tmp/doctor_summary.txt
+            echo "No results available" > /tmp/doctor_table.txt
+          fi
+          echo "passed=$PASSED" >> "$GITHUB_OUTPUT"
+
+      # Post comment BEFORE merge or close (hard rule)
+      - name: Post PR comment with test results
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          PASSED: ${{ steps.result.outputs.passed }}
+          SPACE_URL: ${{ steps.extract.outputs.space_url }}
+        run: |
+          SUMMARY=$(cat /tmp/doctor_summary.txt)
+          TABLE=$(cat /tmp/doctor_table.txt)
+          if [ "$PASSED" = "true" ]; then
+            VERDICT="PASSED - auto-merging"
+          else
+            VERDICT="FAILED - closing PR and deleting Space"
+          fi
+          {
+            echo "## Doctor Validation: $VERDICT"
+            echo ""
+            echo "**Space URL:** \`$SPACE_URL\`"
+            echo "**Summary:** $SUMMARY"
+            echo ""
+            echo "### Test Results"
+            echo ""
+            echo "$TABLE"
+          } | gh pr comment "${{ github.event.pull_request.number }}" --body-file -
+
+      # ---- PASS PATH ----
+      - name: Pass - auto-merge PR (squash)
+        if: steps.result.outputs.passed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: gh pr merge "${{ github.event.pull_request.number }}" --squash --auto
+
+      - name: Pass - notify Telegram silent INFO
+        if: steps.result.outputs.passed == 'true'
+        continue-on-error: true
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+          SPACE_URL: ${{ steps.extract.outputs.space_url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 scripts/notify_telegram.py info "Space deployed and validated. Space=$SPACE_URL PR #$PR_NUMBER auto-merged." --silent
+
+      # ---- FAIL PATH ----
+      - name: Fail - close PR
+        if: steps.result.outputs.passed == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: gh pr close "${{ github.event.pull_request.number }}"
+
+      - name: Fail - delete HF Space
+        if: steps.result.outputs.passed == 'false'
+        continue-on-error: true
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          SPACE_URL: ${{ steps.extract.outputs.space_url }}
+        run: python3 scripts/delete_hf_space.py "$SPACE_URL"
+
+      - name: Fail - notify Telegram WARN
+        if: steps.result.outputs.passed == 'false'
+        continue-on-error: true
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+          SPACE_URL: ${{ steps.extract.outputs.space_url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          SUMMARY=$(cat /tmp/doctor_summary.txt)
+          python3 scripts/notify_telegram.py warn "Space validation failed. Space=$SPACE_URL PR #$PR_NUMBER closed. Reason: $SUMMARY"

@@ -1,0 +1,93 @@
+# Keepalive cron — pings all 7 HF Spaces every 20h to prevent sleep
+# Enable after deploying spaces (set secrets in GitHub repo settings)
+# Full CI/CD pipeline is in Part 6 (doctor-space + auto-merge)
+
+name: Keepalive HF Spaces
+
+on:
+  schedule:
+    # Run every 20 hours to prevent HF Spaces from sleeping (48h idle timeout)
+    - cron: '0 */20 * * *'
+  workflow_dispatch:
+    # Allow manual trigger for testing
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    name: Keepalive
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ping all HF Spaces
+        id: ping
+        run: |
+          # Initialize counters
+          PASS_COUNT=0
+          FAIL_COUNT=0
+          
+          # Define Space URLs (from repo secrets)
+          SPACES=(
+            "LLM_WORKER_URL:${{ secrets.LLM_WORKER_URL }}"
+            "PDF_WORKER_URL:${{ secrets.PDF_WORKER_URL }}"
+            "EMBED_WORKER_URL:${{ secrets.EMBED_WORKER_URL }}"
+            "BROWSER_WORKER_URL:${{ secrets.BROWSER_WORKER_URL }}"
+            "CODE_SANDBOX_URL:${{ secrets.CODE_SANDBOX_URL }}"
+            "MEDIA_WORKER_URL:${{ secrets.MEDIA_WORKER_URL }}"
+            "DOCTOR_SPACE_URL:${{ secrets.DOCTOR_SPACE_URL }}"
+          )
+          
+          echo "Pinging ${#SPACES[@]} HF Spaces..."
+          echo ""
+          
+          # Ping each Space
+          for space_entry in "${SPACES[@]}"; do
+            SPACE_NAME="${space_entry%%:*}"
+            SPACE_URL="${space_entry#*:}"
+            
+            # Skip if URL is empty (not set yet)
+            if [[ -z "$SPACE_URL" || "$SPACE_URL" == "null" ]]; then
+              echo "[$SPACE_NAME] SKIPPED (URL not set)"
+              continue
+            fi
+            
+            # Make health check request
+            HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+              -H "X-Worker-Token: ${{ secrets.WORKER_SECRET }}" \
+              --connect-timeout 10 \
+              --max-time 30 \
+              "$SPACE_URL/health" 2>/dev/null) || HTTP_CODE="000"
+            
+            # Check response
+            if [[ "$HTTP_CODE" == "200" ]]; then
+              echo "[$SPACE_NAME] health: $HTTP_CODE ✓"
+              ((PASS_COUNT++))
+            else
+              echo "[$SPACE_NAME] health: $HTTP_CODE ⚠ WARNING (may be waking up)"
+              ((FAIL_COUNT++))
+            fi
+          done
+          
+          # Store results for summary
+          echo "pass_count=$PASS_COUNT" >> $GITHUB_OUTPUT
+          echo "fail_count=$FAIL_COUNT" >> $GITHUB_OUTPUT
+          echo "total_count=${#SPACES[@]}" >> $GITHUB_OUTPUT
+
+      - name: Print summary
+        run: |
+          echo ""
+          echo "=============================================="
+          echo "Keepalive Summary"
+          echo "=============================================="
+          echo "Spaces pinged: ${{ steps.ping.outputs.total_count }}"
+          echo "Responded OK:  ${{ steps.ping.outputs.pass_count }}"
+          echo "No response:   ${{ steps.ping.outputs.fail_count }}"
+          echo ""
+          echo "Keepalive complete: ${{ steps.ping.outputs.pass_count }}/${{ steps.ping.outputs.total_count }} responded"
+          
+          # Don't fail the workflow even if some Spaces didn't respond
+          # They may just be waking up from sleep
+          echo ""
+          echo "Note: Non-200 responses are expected if Spaces are sleeping."
+          echo "This workflow ensures they wake up for the next scheduled ping."

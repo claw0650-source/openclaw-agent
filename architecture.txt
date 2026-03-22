@@ -1,0 +1,254 @@
+OpenClaw — Optimal Autonomous Agent Architecture
+v2.0  ·  March 2026  ·  5 Persistent Agents · 5 Sub-Agents · 7 HF Spaces · 30 API Keys · $0/month sustained
+Azure VM (orchestrator)
+Persistent agents
+On-demand sub-agents
+HF Spaces (workers)
+Databases
+Expiring credits (use first)
+  HUMAN INTERFACE
+Telegram (two-way)
+Notifications · approve / close / revert / status / pause commands · @mention fatals
+GitHub PRs
+Auto-opened by BUILDER · doctor validates · auto-merge on pass · close + delete on fail
+CLI / Direct session
+openclaw chat --agent coder  · openclaw chat --agent researcher  · direct bindings
+  AZURE B2ats_v2 VM — Orchestrator  (1 GiB RAM · 2 vCPU · $0 free · systemd · Nginx · OpenClaw Gateway)
+OpenClaw Gateway  (Node.js ~300MB · bind:loopback · token auth · maxConcurrent:8 · maxSpawnDepth:2 · loopDetection:on · exec.ask:off)
+NEXUS
+Claude Sonnet 4.6
+1M ctx
+orchestrator
+planner
+TOOLS:
+sessions_spawn
+read
+write
+snowflake_search
+telegram
+cf_health
+SKILLS:
+router.md
+telegram.md
+doctor.md
+CODER
+Codestral-latest
+personal key
+exec·write·FIM
+code only
+TOOLS:
+exec
+write
+bash
+codestral_fim
+code_sandbox_hf
+SKILLS:
+coding.md
+testing.md
+debug.md
+fim.md
+RESEARCHER
+Qwen3-235B MoE
+22B active params
+read-only
+research
+TOOLS:
+browser_hf
+embed_hf
+pdf_hf
+read
+snowflake_search
+SKILLS:
+research.md
+summarize.md
+KEEPER
+mistral-7b (RT)
+Mistral batch 2am
+memory
+scheduler
+TOOLS:
+snowflake_search
+snowflake_write
+neon_write
+redis_write
+read
+SKILLS:
+memory.md
+compress.md
+BUILDER
+llama3.3-70b
+self-improve
+builder
+deployer
+TOOLS:
+github_api
+hf_deploy
+exec(SSH)
+write
+telegram
+SKILLS:
+deploy.md
+self-grow.md
+CLOUDFLARE
+LLM ROUTER
+100K req/day · <1ms edge
+0 (bypass)
+Codestral × 3 keys
+code/FIM only
+Tier 1
+Snowflake Cortex
+800 cr · expires
+Tier 2a
+Fireworks × 5 keys
+$30 · 30K RPM burst
+Tier 2b
+DO Gradient AI
+$200 · 1M ctx · Claude
+Tier 2c
+Lightning × 8 keys
+120 RPM · free
+Floor
+HF llm-worker
+Qwen3-8B Q4 · free∞
+  ON-DEMAND SUB-AGENTS  (sessions_spawn · sandbox:non-main · maxSpawnDepth:2 · maxChildren:5 per parent · auto-terminate on task complete)
+PDF-ANALYST
+mistral-7b
+↑ RESEARCHER
+· pdf-worker HF
+· extract+summarise
+· single task
+CODE-REVIEWER
+Codestral-latest
+↑ CODER
+· read-only context
+· review pass
+· no file writes
+DEPLOY-VALIDATOR
+llama3.1-8b
+↑ BUILDER
+· polls HF build
+· interprets doctor verdict
+· merge/close
+MEDIA-ANALYST
+mistral-7b
+↑ RESEARCHER
+· media-worker HF
+· transcription
+· OCR
+· caption
+DATA-ANALYST
+llama3.3-70b
+↑ NEXUS direct
+· embed-worker
+· Neon queries
+· Snowflake analytics
+  HUGGINGFACE SPACES — Worker Pool  (2 vCPU · 16 GB RAM · 50 GB disk each · $0 forever · GH Actions keepalive every 20h)
+llm-worker
+Qwen3-8B Q4
+llama.cpp server
+OpenAI compat
+Router floor · permanent
+pdf-worker
+pdfplumber · pandoc
+poppler
+/extract /convert
+/merge
+embed-worker
+sentence-transformers
+FAISS
+/embed /rerank
+/cluster
+browser-worker
+Playwright · Chromium
+/scrape /capture
+/fill
+[200-400MB Chromium]
+code-sandbox
+Node.js · Python
+tsc · pytest · ESLint
+/execute /lint
+/test
+media-worker
+Whisper · Tesseract
+EasyOCR
+/transcribe /caption
+/ocr
+doctor-space
+FastAPI · httpx
+GitHub REST API
+/validate · /health
+ALWAYS WARM
+  DATABASES — External, All Azure East US Region Co-located
+Upstash Redis
+Hot session state
+tool call queue
+<5ms · 256MB free
+Neon Postgres
+Long-term memory
+MEMORY.md facts
+1-5ms · 512MB free
+Snowflake
+Cortex Search
+Semantic blackboard
+vector search
+replaces Mem0
+MongoDB Atlas M0
+Artifacts · outputs
+deploy history
+512MB free
+Azure Table
+Storage
+Chat logs
+append-only
+10GB free
+Azure Blob
+Storage
+Workspace backups
+5min cron · 5GB
+last 20 kept
+SELF-GROWING LOOP
+1. NEXUS detects gap
+(3 failures/7d)
+2. BUILDER designs
+new Space spec
+3. Wake GitHub Codespace
+(8-32GB RAM)
+4. Build + test in
+Codespace (safe)
+5. Deploy new Space
+to HuggingFace
+6. doctor-space validates
+(7 tests)
+7. Pass → auto-merge
+· Fail → close+delete
+8. New tool registered
+in openclaw.json
+9. NEXUS uses new tool
+· gap resolved
+TELEGRAM
+CONTROL PANEL
+BOT_TOKEN + CHAT_ID
+Two-way: getUpdates poll 30s
+YOU SAY
+NEXUS DOES
+"approve"
+Merge PR + deploy
+"close"
+Close PR + delete Space
+"revert"
+git revert + redeploy
+"status"
+Full system report
+"pause"
+Stop auto-build
+"resume"
+Resume autonomous
+NOTIFICATIONS:
+■ Space deployed — INFO — silent
+■ Credits low — WARN — buzz
+■ FATAL needs human — URGENT
+■ Security alert — URGENT — buzz
+■ Daily digest — INFO — silent
+OpenClaw Autonomous Agent · March 2026 · 5 Agents · 7 HF Spaces · 30 API Keys · $0/month sustained operation · doctor-space CI/CD · Telegram control
+Page 1 of 1
+

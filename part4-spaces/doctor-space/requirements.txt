@@ -1,0 +1,6 @@
+# Doctor Space - requirements.txt
+httpx>=0.26.0
+fastapi>=0.109.0
+uvicorn>=0.27.0
+huggingface_hub>=0.21.0
+requests>=2.31.0

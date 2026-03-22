@@ -1,0 +1,2797 @@
+OpenClaw — Agentic Build Prompts  ·  8 Parts · Doc-reading → Plan → Build → Test → Build Report
+
+OpenClaw
+
+Agentic Build Prompts
+
+8 Parts · Each prompt reads docs, plans, builds, tests, and returns a build report
+
+Use in: Claude Code · Cursor · Antigravity · Qwen Coder · Any agentic IDE
+
+
+
+
+
+How to Use These Prompts
+
+
+
+Each prompt is a complete instruction set for one agentic coding session. Copy the entire prompt block for the part you are building and paste it as the first message in your agentic IDE.
+
+
+
+IMPORTANT: Before running any prompt, place the following files in your working directory:
+• openclaw_master_report.docx (from previous session)
+• openclaw_architecture_v2.docx
+• openclaw_project_parts.docx (the decomposition document)
+• openclaw_architecture.pdf
+The prompt will instruct the agent to read these first.
+
+
+
+Each prompt produces a BUILD REPORT at the end. This report is the key artefact — it tells the next part what variable names were chosen, what packages were installed, what assumptions were made, and what was skipped. Store each part's BUILD REPORT in a /build-reports/ folder.
+
+
+
+Prompt element
+
+What it does
+
+📚 READ FIRST section
+
+Lists exact files + URLs for the agent to read before writing any code. Forces context-loading.
+
+🗺 UNDERSTAND section
+
+Specific questions the agent must answer before starting. Forces planning, not blind coding.
+
+🔨 BUILD section
+
+Exact deliverables with acceptance criteria. Agent cannot mark complete until all pass.
+
+🧪 TEST section
+
+Exact commands to run and expected outputs. No 'it should work' — specific exit codes and responses.
+
+🚫 HARD RULES section
+
+Non-negotiable constraints. If any rule is broken, the build is invalid regardless of tests passing.
+
+📋 BUILD REPORT section
+
+Exact template the agent fills in. Every assumption, variable name, package version, and skip reason logged.
+
+
+
+
+
+
+PART 1 PROMPT — Cloudflare LLM Router
+
+Build the unified LLM endpoint: key rotation · 429 recovery · provider chain · smart model selection
+
+
+
+COPY EVERYTHING BELOW THIS LINE AND PASTE INTO YOUR AGENTIC IDE AS THE OPENING MESSAGE
+
+
+
+PART 1 PROMPT — paste this entire block into your agentic IDE
+
+You are an expert Cloudflare Workers developer. Your task is to build Part 1 of the OpenClaw project: the Cloudflare LLM Router.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📚 READ FIRST — do this before writing a single line of code
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. Read file: openclaw_project_parts.docx → Section "PART 1 — CF LLM Router"
+
+   Focus on: Boundaries table, Status Contract table, Hard rules, all repo links
+
+2. Read file: openclaw_master_report.docx → Section "4. Cloudflare LLM Router"
+
+   Focus on: Priority chain table, Smart model selection logic, 429 cooldown logic
+
+3. Read file: openclaw_architecture_v2.docx → Section "10. Cloudflare LLM Router"
+
+4. Fetch and skim (first 200 lines): https://github.com/blue-pen5805/llm-proxy-on-cloudflare-workers
+
+   This is your base repo. Understand its structure before deciding what to keep vs rewrite.
+
+5. Read: https://developers.cloudflare.com/workers/platform/limits/
+
+   Note the 10ms CPU limit and 100K req/day free tier.
+
+6. Read: https://developers.cloudflare.com/kv/
+
+   Understand TTL-based key storage for cooldowns.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🗺 UNDERSTAND — answer these before writing code (write answers as comments)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Answer in a comment block at the top of your main file:
+
+- How many provider tiers are there and in what exact priority order?
+
+- What is the exact condition that bypasses the router for Codestral? (tool names? URL?)
+
+- What TTL should cooling keys use and why 65s not 60s?
+
+- How do you pipe a streaming response without buffering? (what property of Response?)
+
+- What two CF secrets store Snowflake credentials?
+
+- What header does the router add to every response for debugging?
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔨 BUILD — exact deliverables required
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Create these files:
+
+  src/index.ts          — main Worker entry point
+
+  src/providers.ts      — provider definitions + priority chain
+
+  src/selector.ts       — smart model selection logic
+
+  src/cooldown.ts       — CF KV-based cooldown (65s TTL)
+
+  src/auth.ts           — ROUTER_SECRET Bearer validation
+
+  src/codestral.ts      — Codestral bypass logic (pre-router)
+
+  wrangler.toml         — Worker config with KV binding "COOLDOWNS"
+
+  wrangler.secrets.txt  — list of all required secrets (NOT values)
+
+  README.md             — setup instructions
+
+ 
+
+Provider chain to implement (in order):
+
+  0. Codestral bypass: if body.tools contains exec/write/bash OR (body.prompt && body.suffix !== undefined)
+
+     → forward to CODESTRAL_BASE_URL with CODESTRAL_KEY (round-robin 3 keys)
+
+  1. Snowflake Cortex: https://{SF_ACCOUNT}.snowflakecomputing.com/api/v2/cortex/v1
+
+  2. Fireworks: https://api.fireworks.ai/inference/v1 (5 keys round-robin)
+
+  3. DigitalOcean Gradient: https://api.digitalocean.com/v2/gen-ai/llms/chat/completions (1 key)
+
+  4. Lightning AI: https://api.lightning.ai (8 keys round-robin)
+
+  5. HF Space llm-worker: {LLM_WORKER_URL}/v1 (set in secrets, not hardcoded)
+
+ 
+
+Smart model selection (inject into request body before forwarding):
+
+  - body.tool names include exec|write|bash|fim → model = "codestral-latest" (bypass, not this logic)
+
+  - totalChars(messages) > 60000 → model = "mistral-large2"
+
+  - any tool present OR /def |function |class |import /.test(lastMessage) → model = "llama3.3-70b"
+
+  - totalChars < 4000 → model = "mistral-7b"
+
+  - default → model = "llama3.1-8b"
+
+  - X-Force-Model header present → use that model, skip all logic above
+
+ 
+
+Required secrets (wrangler secret put):
+
+  ROUTER_SECRET, SF_ACCOUNT, SF_PAT,
+
+  FW_KEY_1..FW_KEY_5, DO_KEY,
+
+  LIGHTNING_KEY_1..LIGHTNING_KEY_8,
+
+  CODESTRAL_KEY_1..CODESTRAL_KEY_3,
+
+  LLM_WORKER_URL, WORKER_SECRET
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🧪 TEST — run these and paste output into the build report
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+After wrangler deploy, run each test and record exact output:
+
+ 
+
+TEST 1 — Auth gate (should return 401):
+
+  curl -s -o /dev/null -w "%{http_code}" https://YOUR_ROUTER.workers.dev/v1/models
+
+ 
+
+TEST 2 — Auth gate with wrong token (should return 401):
+
+  curl -s -H "Authorization: Bearer wrong" https://YOUR_ROUTER.workers.dev/v1/models
+
+ 
+
+TEST 3 — Model list endpoint (should return 200 + JSON):
+
+  curl -s -H "Authorization: Bearer $ROUTER_SECRET" https://YOUR_ROUTER.workers.dev/v1/models
+
+ 
+
+TEST 4 — Simple completion (record which provider served it via X-Provider header):
+
+  curl -s -H "Authorization: Bearer $ROUTER_SECRET" \
+
+    -H "Content-Type: application/json" \
+
+    -d '{"model":"auto","messages":[{"role":"user","content":"say hi"}]}' \
+
+    https://YOUR_ROUTER.workers.dev/v1/chat/completions | head -c 200
+
+ 
+
+TEST 5 — Codestral bypass (exec tool → should show X-Provider: codestral):
+
+  curl -s -H "Authorization: Bearer $ROUTER_SECRET" \
+
+    -H "Content-Type: application/json" \
+
+    -d '{"model":"auto","messages":[{"role":"user","content":"write code"}],
+
+        "tools":[{"type":"function","function":{"name":"exec","description":"run"}}]}' \
+
+    -D - https://YOUR_ROUTER.workers.dev/v1/chat/completions | grep X-Provider
+
+ 
+
+TEST 6 — X-Force-Model header:
+
+  curl -s -H "Authorization: Bearer $ROUTER_SECRET" \
+
+    -H "X-Force-Model: mistral-7b" \
+
+    -H "Content-Type: application/json" \
+
+    -d '{"model":"auto","messages":[{"role":"user","content":"hi"}]}' \
+
+    -D - https://YOUR_ROUTER.workers.dev/v1/chat/completions | grep X-Model-Used
+
+ 
+
+TEST 7 — Streaming (should stream tokens, not buffer):
+
+  curl -s -H "Authorization: Bearer $ROUTER_SECRET" \
+
+    -H "Content-Type: application/json" \
+
+    -d '{"model":"auto","stream":true,"messages":[{"role":"user","content":"count 1 to 5"}]}' \
+
+    https://YOUR_ROUTER.workers.dev/v1/chat/completions
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🚫 HARD RULES — if any are violated, rebuild before marking done
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. ZERO API keys in source code. All via wrangler secrets. No exceptions.
+
+2. Streaming: MUST pipe resp.body directly. NEVER await resp.json() then re-serialize.
+
+3. Cooldown TTL is exactly 65 (integer). Not 60, not "65s", not 65000.
+
+4. ROUTER_SECRET check must be the FIRST thing in fetch() handler. Before any await.
+
+5. Codestral bypass must happen BEFORE the main provider chain. Separate code path.
+
+6. X-Provider and X-Model-Used headers must appear on EVERY response including errors.
+
+7. wrangler.toml must NOT contain any secret values. Only binding names.
+
+8. TypeScript only. No plain JavaScript.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📋 BUILD REPORT — fill this in completely before finishing
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Save as: build-reports/part1-router.md
+
+ 
+
+# Part 1 Build Report — CF LLM Router
+
+Generated: [DATE]
+
+Status: [COMPLETE/PARTIAL/FAILED]
+
+ 
+
+## Deployed URL
+
+ROUTER_URL=[exact wrangler deploy output URL]
+
+CF_WORKER_NAME=[name chosen in wrangler.toml]
+
+CF_SUBDOMAIN=[your-subdomain.workers.dev]
+
+ 
+
+## Secrets registered (names only, never values)
+
+[list every wrangler secret put command run]
+
+ 
+
+## KV Namespace
+
+COOLDOWNS_NAMESPACE_ID=[from wrangler kv:namespace create output]
+
+COOLDOWNS_PREVIEW_ID=[preview namespace ID]
+
+ 
+
+## Provider chain actual implementation
+
+[for each tier: confirmed working Y/N, fallback tested Y/N]
+
+ 
+
+## Model selection tested
+
+[which trigger → which model, with example request that triggered it]
+
+ 
+
+## Test results (copy exact curl outputs)
+
+TEST 1: [output]
+
+TEST 2: [output]
+
+TEST 3: [output]
+
+TEST 4: [output + which provider served]
+
+TEST 5: [output + X-Provider header value]
+
+TEST 6: [output + X-Model-Used header value]
+
+TEST 7: [first 3 lines of streaming output]
+
+ 
+
+## Packages / dependencies
+
+[exact package.json devDependencies with versions]
+
+[wrangler version used]
+
+ 
+
+## Assumptions made
+
+[anything not specified in docs that you decided]
+
+ 
+
+## Known issues / skipped items
+
+[anything from the BUILD section not implemented and why]
+
+ 
+
+## Environment variables for next parts to consume
+
+ROUTER_URL=[value]
+
+ROUTER_SECRET=[describe where stored, NOT the value]
+
+CODESTRAL_BYPASS_URL=https://codestral.mistral.ai/v1
+
+
+
+
+
+
+PART 2 PROMPT — Azure VM + OpenClaw Gateway
+
+Provision VM · harden OS · Nginx TLS · systemd · base openclaw.json pointing at Part 1 router
+
+
+
+REQUIRES: build-reports/part1-router.md must exist. Read it first to get ROUTER_URL.
+
+
+
+PART 2 PROMPT
+
+You are an expert Linux system administrator and Node.js developer. Your task is to build Part 2 of the OpenClaw project: provision and configure the Azure VM with the OpenClaw gateway.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📚 READ FIRST
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. Read file: build-reports/part1-router.md → get ROUTER_URL and ROUTER_SECRET
+
+2. Read file: openclaw_project_parts.docx → Section "PART 2 — Azure VM + OpenClaw Gateway"
+
+   Focus on: Boundaries table, Status Contract, Key Implementation Rules
+
+3. Read file: openclaw_master_report.docx → Section "15. Azure VM RAM Budget"
+
+   Note exact RAM budget numbers — you must stay within them.
+
+4. Read file: openclaw_architecture_v2.docx → Section "2. Gateway-Level Configuration"
+
+   Note all openclaw.json parameters and their exact values.
+
+5. Read: https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/general-purpose/basv2-series
+
+   Confirm: no temp disk, 20% CPU baseline, AMD EPYC, exact free tier name.
+
+6. Read: https://docs.openclaw.ai/ — install guide and openclaw.json reference
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🗺 UNDERSTAND
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Answer before coding:
+
+- Why must swap go on the OS disk not /mnt/resource on B2ats_v2?
+
+- What exact openclaw.json setting keeps the gateway loopback-only?
+
+- What is the exact ss command to verify gateway is not exposed publicly?
+
+- Why is RestartSec=10 in systemd and not lower?
+
+- What RAM is freed by removing Mem0+Chroma? What does this enable?
+
+- Which version of openclaw should be installed? (check docs for latest stable)
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔨 BUILD
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Produce these files (for SSH execution on the VM):
+
+ 
+
+  scripts/01-provision.sh     — one-time VM setup (run as root)
+
+  scripts/02-swap.sh          — zram + disk swapfile setup
+
+  scripts/03-firewall.sh      — UFW rules (22/80/443 only)
+
+  scripts/04-nginx.conf       — Nginx reverse proxy config
+
+  scripts/05-certbot.sh       — TLS cert via Certbot
+
+  scripts/06-openclaw.sh      — OpenClaw install + initial workspace
+
+  scripts/07-systemd.sh       — systemd service install + enable
+
+  config/openclaw.json        — base gateway config (no agents yet — Part 3 adds those)
+
+  config/.env                 — environment variables template (values as placeholders)
+
+  scripts/verify.sh           — runs all verification checks and prints PASS/FAIL per check
+
+ 
+
+openclaw.json must include these exact settings:
+
+  gateway.bind = "loopback"
+
+  gateway.auth.mode = "token"
+
+  tools.exec.security = "full"
+
+  tools.exec.ask = "off"
+
+  tools.loopDetection.enabled = true
+
+  tools.loopDetection.criticalThreshold = 10
+
+  acp.maxConcurrentSessions = 2
+
+  acp.runtime.ttlMinutes = 60
+
+  agents.defaults.sandbox.mode = "non-main"
+
+  agents.defaults.subagents.maxSpawnDepth = 2
+
+  agents.defaults.subagents.maxChildrenPerAgent = 5
+
+  agents.defaults.subagents.maxConcurrent = 8
+
+  model.provider = "openai"
+
+  model.baseURL = "[ROUTER_URL from part1 build report]"
+
+  model.apiKey = "[ROUTER_SECRET]"
+
+ 
+
+RAM budget: must stay under 600MB physical after all processes start:
+
+  OS + systemd: ~200MB
+
+  Azure agent: ~40MB
+
+  Nginx: ~25MB
+
+  OpenClaw gateway: ~300MB
+
+  Total target: ≤565MB (Mem0 NOT installed — goes to Snowflake in Part 5)
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🧪 TEST — run verify.sh and record each output
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+verify.sh must check and print PASS/FAIL for each:
+
+ 
+
+CHECK 1 — Gateway loopback: ss -tlnp | grep 18789 → must contain 127.0.0.1
+
+CHECK 2 — Nginx TLS: curl -s -o /dev/null -w "%{http_code}" https://YOURDOMAIN → 200
+
+CHECK 3 — Gateway auth via Nginx: curl -s https://YOURDOMAIN/v1/models → 401 (no auth)
+
+CHECK 4 — Gateway auth works: curl -H "Authorization: Bearer $GATEWAY_TOKEN" https://YOURDOMAIN/v1/models → 200
+
+CHECK 5 — systemd restart: sudo systemctl stop openclaw && sleep 12 && systemctl is-active openclaw → active
+
+CHECK 6 — RAM under 600MB: free -m | awk '/^Mem:/{print $3}' → value < 600
+
+CHECK 7 — Swap active: swapon --show → shows both zram and swapfile
+
+CHECK 8 — UFW active: ufw status → only 22/tcp 80/tcp 443/tcp allowed
+
+CHECK 9 — SOUL.md permissions: stat ~/.openclaw/workspace/SOUL.md | grep "0444" → pass
+
+CHECK 10 — LLM call end-to-end: curl through gateway to router to actual LLM → gets response
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🚫 HARD RULES
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. VM size MUST be Standard_B2ats_v2. Fail if any other size detected.
+
+2. Disk MUST be Standard HDD, NOT Premium SSD.
+
+3. gateway.bind MUST be "loopback". Never "0.0.0.0".
+
+4. PasswordAuthentication MUST be "no" in /etc/ssh/sshd_config.
+
+5. SOUL.md MUST be chmod 444 after initial creation. Script must do this.
+
+6. OPENCLAW_GATEWAY_TOKEN must be in /etc/environment, NOT hardcoded anywhere.
+
+7. Nginx must use TLS (443). HTTP on 80 redirects to 443 only.
+
+8. Do NOT install Mem0 or Chroma. These go to Snowflake in Part 5.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📋 BUILD REPORT
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Save as: build-reports/part2-vm.md
+
+ 
+
+# Part 2 Build Report — Azure VM + Gateway
+
+Generated: [DATE]
+
+Status: [COMPLETE/PARTIAL/FAILED]
+
+ 
+
+## VM Details
+
+VM_IP=[public IP]
+
+VM_USER=[username]
+
+VM_SIZE=[confirmed: Standard_B2ats_v2]
+
+OS=[Ubuntu version]
+
+GATEWAY_URL=[https://yourdomain.me]
+
+GATEWAY_PORT=18789
+
+ 
+
+## OpenClaw Version
+
+OPENCLAW_VERSION=[npm info openclaw version output]
+
+NODE_VERSION=[node --version output]
+
+ 
+
+## RAM Usage at Steady State
+
+[paste: free -m output after all services running]
+
+PHYSICAL_USED_MB=[number]
+
+ 
+
+## Swap Configuration
+
+ZRAM_SIZE=[from swapon --show]
+
+DISK_SWAP_SIZE=[from swapon --show]
+
+SWAPPINESS=[cat /proc/sys/vm/swappiness]
+
+ 
+
+## Nginx Config
+
+DOMAIN=[yourdomain.me]
+
+CERTBOT_EMAIL=[email used for Certbot]
+
+TLS_CERT_PATH=[path]
+
+ 
+
+## systemd Service
+
+SERVICE_FILE_PATH=/etc/systemd/system/openclaw.service
+
+RESTART_SEC=10
+
+ENV_FILE_PATH=[EnvironmentFile path]
+
+ 
+
+## openclaw.json — actual values used
+
+[paste full openclaw.json, redacting token values]
+
+ 
+
+## verify.sh Results
+
+CHECK 1 — Gateway loopback: [PASS/FAIL + output]
+
+CHECK 2 — Nginx TLS: [PASS/FAIL]
+
+CHECK 3 — Gateway auth 401: [PASS/FAIL]
+
+CHECK 4 — Gateway auth 200: [PASS/FAIL]
+
+CHECK 5 — systemd restart: [PASS/FAIL]
+
+CHECK 6 — RAM under 600MB: [PASS/FAIL + exact MB]
+
+CHECK 7 — Swap active: [PASS/FAIL]
+
+CHECK 8 — UFW rules: [PASS/FAIL]
+
+CHECK 9 — SOUL.md 0444: [PASS/FAIL]
+
+CHECK 10 — End-to-end LLM: [PASS/FAIL + first 50 chars of response]
+
+ 
+
+## Packages installed
+
+[apt list --installed output filtered to relevant packages]
+
+[npm global packages: npm list -g --depth=0]
+
+ 
+
+## Environment variables set in /etc/environment
+
+[list variable names only, not values]
+
+ 
+
+## Assumptions made
+
+[anything not specified that you decided]
+
+ 
+
+## Known issues / skipped
+
+[anything not implemented and why]
+
+ 
+
+## For Part 3 (Agent Workspaces)
+
+VM_IP=[value]
+
+VM_USER=[value]
+
+GATEWAY_URL=[value]
+
+GATEWAY_TOKEN=[describe where stored]
+
+VM_SSH_KEY=[path to deploy key]
+
+OPENCLAW_WORKSPACE_BASE=~/.openclaw
+
+
+
+
+
+
+PART 3 PROMPT — Agent Workspaces (5 Agents)
+
+SOUL.md · AGENTS.md · skills/ · openclaw.json agent entries for NEXUS CODER RESEARCHER KEEPER BUILDER + GUARD
+
+
+
+REQUIRES: build-reports/part2-vm.md. Part 2 VM must be running. SSH access confirmed.
+
+
+
+PART 3 PROMPT
+
+You are an expert at configuring OpenClaw multi-agent systems. Your task is to build Part 3: create all 5 agent workspaces with complete SOUL.md files, skills, and openclaw.json entries.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📚 READ FIRST
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. Read file: build-reports/part2-vm.md → get VM_IP, VM_USER, GATEWAY_URL, OPENCLAW_VERSION
+
+2. Read file: openclaw_project_parts.docx → Section "PART 3 — Agent Workspaces"
+
+   Study: Per-Agent SOUL.md Summary table, Boundaries, Status Contract
+
+3. Read file: openclaw_architecture_v2.docx → Sections 2.2 through 2.7 (all 5 agents + sub-agents)
+
+   Each section has: model, tools allowed, tools denied, SOUL.md summary, skills list
+
+4. Read file: openclaw_architecture_v2.docx → Section 14 (openclaw.json config skeleton)
+
+5. Read file: openclaw_master_report.docx → Section 5 (OpenClaw Agent Configuration)
+
+6. Fetch and read: https://github.com/mergisi/awesome-openclaw-agents
+
+   Focus on: agents/productivity/ and agents/engineering/ directories for SOUL.md templates
+
+7. Fetch and read: https://github.com/shenhao-stu/openclaw-agents
+
+   Focus on: agents.yaml format and AGENTS.md routing matrix examples
+
+8. Read: https://docs.openclaw.ai/concepts/soul
+
+9. Read: https://docs.openclaw.ai/concepts/multi-agent
+
+10. Read: https://docs.openclaw.ai/configuration → full openclaw.json schema
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🗺 UNDERSTAND
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+- What sections are required in a valid SOUL.md file?
+
+- How does openclaw.json agents.list bind a workspace to a channel?
+
+- What is the exact tool deny syntax for byProvider in openclaw.json?
+
+- How does sessions_spawn reference another agent by ID?
+
+- What is the workspace isolation mechanism — are sessions truly sandboxed?
+
+- Which agent ID does NEXUS use when spawning DATA-ANALYST? What agentId string?
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔨 BUILD
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Produce these files (deployed via SSH to VM):
+
+ 
+
+For each of the 5 agents (nexus, coder, researcher, keeper, builder):
+
+  workspaces/{agent}/SOUL.md          — minimum 300 words, covers: identity, values, hard limits, model hint, tool rules
+
+  workspaces/{agent}/IDENTITY.md      — name, emoji, role label, description
+
+  workspaces/{agent}/MEMORY.md        — initial empty memory file with correct header format
+
+  workspaces/{agent}/TOOLS.md         — tool usage notes specific to this agent
+
+  workspaces/{agent}/skills/          — all SKILL.md files listed in the architecture doc
+
+ 
+
+Shared files:
+
+  workspaces/nexus/AGENTS.md         — routing matrix + spawn rules (NEXUS and BUILDER only)
+
+  workspaces/keeper/HEARTBEAT.md     — cron schedule definitions
+
+  workspaces/guard/HEARTBEAT.md      — security audit schedule
+
+ 
+
+Also produce:
+
+  scripts/install-workspaces.sh      — copies all files to VM, sets correct permissions
+
+  scripts/update-openclaw-config.sh  — appends agents.list entries to openclaw.json on VM
+
+ 
+
+openclaw.json additions (append to Part 2 base config):
+
+  agents.list with all 5 agents:
+
+    - id: "nexus", agentDir: "~/.openclaw/workspace-nexus", model overrides
+
+    - id: "coder", agentDir: "~/.openclaw/workspace-coder", Codestral model binding
+
+    - id: "researcher", agentDir: "~/.openclaw/workspace-researcher"
+
+    - id: "keeper", agentDir: "~/.openclaw/workspace-keeper"
+
+    - id: "builder", agentDir: "~/.openclaw/workspace-builder"
+
+  tools.byProvider deny lists for openrouter and groq (exec, write denied)
+
+  gateway.tools.deny list
+
+ 
+
+Skills to create (per architecture_v2.docx Section 5):
+
+  NEXUS: router.md, telegram.md, doctor.md
+
+  CODER: coding.md, testing.md, debug.md, fim.md
+
+  RESEARCHER: research.md, summarize.md
+
+  KEEPER: memory.md, compress.md
+
+  BUILDER: deploy.md, self-grow.md
+
+  (shared in ~/.openclaw/skills/): router.md, telegram.md, doctor.md
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🧪 TEST
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Run on VM after install-workspaces.sh:
+
+ 
+
+TEST 1: openclaw agents list → should show 5 agents with correct IDs
+
+TEST 2: openclaw chat --agent nexus "introduce yourself briefly" → NEXUS responds with its identity
+
+TEST 3: openclaw chat --agent coder "what tools do you have available?" → lists exec, write, codestral_fim etc
+
+TEST 4: openclaw chat --agent researcher "can you exec code?" → responds NO (RESEARCHER has no exec)
+
+TEST 5: openclaw chat --agent keeper "what is your schedule?" → describes 2am compression cron
+
+TEST 6: openclaw chat --agent builder "describe your build process" → describes Codespace SSH flow
+
+TEST 7: stat ~/.openclaw/workspace-nexus/SOUL.md → permissions 0444
+
+TEST 8: openclaw agents spawn --parent nexus data-analyst "test spawn" → spawns, returns, terminates
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🚫 HARD RULES
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. Every SOUL.md must be chmod 444 immediately after creation. install-workspaces.sh must do this.
+
+2. CODER's SOUL.md MUST contain the phrase "NEVER use exec on the VM directly. Always route through code-sandbox HF Space or Codespace SSH."
+
+3. RESEARCHER's SOUL.md MUST contain "This agent NEVER writes files. Read-only only."
+
+4. BUILDER's SOUL.md MUST contain "NEVER push to main directly. Always open a PR."
+
+5. KEEPER's SOUL.md MUST contain "NEVER run exec. NEVER use browser tools."
+
+6. All tool deny lists in openclaw.json MUST be arrays of strings, not objects.
+
+7. Agent IDs must be lowercase single words: nexus, coder, researcher, keeper, builder.
+
+8. No agent workspace may contain another agent's workspace files.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📋 BUILD REPORT
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Save as: build-reports/part3-agents.md
+
+ 
+
+# Part 3 Build Report — Agent Workspaces
+
+Generated: [DATE]
+
+ 
+
+## Agent IDs (exact strings for sessions_spawn calls)
+
+NEXUS_AGENT_ID=nexus
+
+CODER_AGENT_ID=coder
+
+RESEARCHER_AGENT_ID=researcher
+
+KEEPER_AGENT_ID=keeper
+
+BUILDER_AGENT_ID=builder
+
+GUARD_AGENT_ID=guard
+
+ 
+
+## Workspace Paths
+
+NEXUS_WORKSPACE=[exact path]
+
+CODER_WORKSPACE=[exact path]
+
+ 
+
+## SOUL.md word counts
+
+nexus: [word count]
+
+coder: [word count]
+
+researcher: [word count]
+
+keeper: [word count]
+
+builder: [word count]
+
+ 
+
+## Skills installed per agent
+
+nexus: [list files created]
+
+coder: [list]
+
+researcher: [list]
+
+keeper: [list]
+
+builder: [list]
+
+ 
+
+## openclaw.json changes
+
+[diff or full agents.list section added]
+
+ 
+
+## Test results
+
+TEST 1 — agents list: [output]
+
+TEST 2 — NEXUS intro: [first 100 chars of response]
+
+TEST 3 — CODER tools: [tool list response]
+
+TEST 4 — RESEARCHER no exec: [response]
+
+TEST 5 — KEEPER schedule: [response]
+
+TEST 6 — BUILDER build process: [first 100 chars]
+
+TEST 7 — SOUL.md permissions: [output]
+
+TEST 8 — sub-agent spawn: [PASS/FAIL]
+
+ 
+
+## Model bindings in openclaw.json
+
+[which model string was used for each agent - exact strings]
+
+ 
+
+## Sources used for SOUL.md content
+
+[which template repos were referenced for each agent]
+
+ 
+
+## Assumptions made
+
+[list]
+
+ 
+
+## Known issues / skipped
+
+[list]
+
+
+
+
+
+
+PART 4 PROMPT — HuggingFace Worker Spaces
+
+Build and deploy all 7 HF Spaces: llm-worker · pdf · embed · browser · code-sandbox · media · doctor-space
+
+
+
+REQUIRES: build-reports/part1-router.md for ROUTER_URL. Each Space is independent — build in parallel if possible.
+
+
+
+PART 4 PROMPT
+
+You are an expert Docker and FastAPI developer. Your task is to build Part 4: all 7 HuggingFace Spaces as worker microservices.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📚 READ FIRST
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. Read file: openclaw_project_parts.docx → Section "PART 4 — HF Worker Spaces"
+
+   Study: Boundaries, Status Contract, repo table, Dockerfile rules table
+
+2. Read file: openclaw_architecture_v2.docx → Section 7 (HF Spaces Worker Architecture)
+
+   Get: exact endpoints, libraries, RAM budgets, input/output schemas, cold start times
+
+3. Read: https://huggingface.co/docs/hub/spaces-sdks-docker — Docker Space requirements
+
+4. Read: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md — llama-server API
+
+5. Read: https://playwright.dev/python/docs/docker — Playwright Docker patterns
+
+6. Read: https://huggingface.co/docs/hub/api#get-apiv4spacesspaceid — poll runtime.stage
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🗺 UNDERSTAND
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+- What is the only externally accessible port on HF CPU Spaces?
+
+- How does llama-server expose an OpenAI-compatible endpoint?
+
+- Why download model at Docker build time, not at container startup?
+
+- How does the auth middleware check X-Worker-Token before proxying?
+
+- What does runtime.stage == "RUNNING" mean vs "BUILDING" vs "STOPPED"?
+
+- Why use python:3.11-slim not python:3.11-alpine?
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔨 BUILD — create one directory per Space
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+For each Space create: spaces/{name}/Dockerfile, spaces/{name}/app.py, spaces/{name}/requirements.txt
+
+Also: spaces/{name}/README.md with HF Space metadata header
+
+ 
+
+SPACE 1: llm-worker
+
+  Base: ghcr.io/ggerganov/llama.cpp:server (pre-built, no compile needed)
+
+  Model: bartowski/Qwen3-8B-GGUF → Qwen3-8B-Q4_K_M.gguf (~5.5GB)
+
+  Download at build: RUN huggingface-cli download bartowski/Qwen3-8B-GGUF Qwen3-8B-Q4_K_M.gguf
+
+  CMD: llama-server --model /models/Qwen3-8B-Q4_K_M.gguf --port 8080 --host 0.0.0.0 --ctx-size 32768
+
+  Auth wrapper: Nginx on 7860 checks X-Worker-Token → proxies to llama-server on 8080
+
+  Extra: POST /health endpoint (Nginx location block returning 200)
+
+ 
+
+SPACE 2: pdf-worker
+
+  Libraries: pdfplumber, pandoc (apt), poppler-utils (apt), fastapi, uvicorn
+
+  Endpoints: POST /extract {url,pages?} → {text,tables,metadata}
+
+             POST /convert {url,target_format} → {content}
+
+             POST /merge {urls:[]} → {merged_pdf_base64}
+
+  Auth: FastAPI middleware checking X-Worker-Token header
+
+ 
+
+SPACE 3: embed-worker
+
+  Libraries: sentence-transformers, faiss-cpu, fastapi, uvicorn
+
+  Model: all-MiniLM-L6-v2 (80MB, load at startup via FastAPI lifespan)
+
+  Endpoints: POST /embed {texts:[]} → {embeddings:[]}
+
+             POST /rerank {query, documents:[]} → {scores:[], ranked:[]}
+
+             POST /cluster {texts:[], n_clusters} → {clusters:{}}
+
+ 
+
+SPACE 4: browser-worker
+
+  Base: mcr.microsoft.com/playwright/python:v1.49.0-jammy
+
+  Libraries: playwright, fastapi, uvicorn, beautifulsoup4
+
+  Playwright: already installed in base image, use --no-sandbox
+
+  Endpoints: POST /scrape {url, selector?} → {html, text, links:[]}
+
+             POST /capture {url} → {screenshot_base64}
+
+             POST /fill {url, fields:{}} → {success, final_url}
+
+ 
+
+SPACE 5: code-sandbox
+
+  Libraries: fastapi, uvicorn, subprocess (stdlib)
+
+  Runtimes: Python3, Node.js (apt install nodejs), TypeScript (npm install -g ts-node typescript)
+
+  Endpoints: POST /execute {code, language, timeout?} → {stdout, stderr, exit_code}
+
+             POST /lint {code, language} → {issues:[]}
+
+             POST /test {code, test_code, language} → {passed, failed, output}
+
+  Security: subprocess timeout=30, memory limit via ulimit, no network in subprocess
+
+ 
+
+SPACE 6: media-worker
+
+  Libraries: openai-whisper, pytesseract, easyocr, fastapi, uvicorn, ffmpeg (apt)
+
+  Model: whisper base (download at build: python -c "import whisper; whisper.load_model('base')")
+
+  Endpoints: POST /transcribe {url_or_base64, type} → {text, segments:[]}
+
+             POST /ocr {image_base64} → {text, confidence}
+
+             POST /caption {image_base64} → {caption}
+
+ 
+
+SPACE 7: doctor-space (MUST BE BUILT LAST — tests all other spaces)
+
+  Libraries: httpx, fastapi, uvicorn, huggingface_hub, requests
+
+  Secrets needed: GITHUB_PAT, BOT_TOKEN, CHAT_ID, WORKER_SECRET (all as HF Space Secrets)
+
+  Endpoints:
+
+    POST /validate {space_url, spec:{endpoints:[],schema:{}}, pr_number, github_repo} → {passed, tests:[{id,name,result,detail}]}
+
+    POST /revert-trigger {github_repo, reason} → {commit_sha}
+
+    GET /health → {status:"ok", uptime_seconds}
+
+  7-test suite logic: (per architecture doc Section 12)
+
+    Test 1: poll HF API until runtime.stage==RUNNING, max 900s
+
+    Test 2: GET /health → 200 + {status:ok}
+
+    Test 3: POST minimal valid payload → schema match
+
+    Test 4: POST invalid payload → 4xx (not 500)
+
+    Test 5: POST with 10MB body → Space survives (no 500)
+
+    Test 6: 3 concurrent POST → all 200
+
+    Test 7: measure p95 latency of 3 requests < 30s
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🧪 TEST — for each Space after deployment
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+For each Space (replace URL and run):
+
+  TEST A: curl -s {SPACE_URL}/health → 200
+
+  TEST B: curl -s -H "X-Worker-Token: wrong" {SPACE_URL}/health → 403
+
+  TEST C: curl -s -H "X-Worker-Token: $WORKER_SECRET" {SPACE_URL}/health → 200 + JSON
+
+  TEST D: [Space-specific test per its primary endpoint]
+
+ 
+
+Space-specific TEST D:
+
+  llm-worker: POST /v1/chat/completions {messages:[{role:user,content:"hi"}]} → streams response
+
+  pdf-worker: POST /extract {url:"https://arxiv.org/pdf/1706.03762"} → returns text
+
+  embed-worker: POST /embed {texts:["hello","world"]} → returns [[...],[...]]
+
+  browser-worker: POST /scrape {url:"https://example.com"} → returns html
+
+  code-sandbox: POST /execute {code:"print(1+1)",language:"python"} → {stdout:"2",exit_code:0}
+
+  media-worker: POST /ocr {image_base64:"[1x1 white pixel base64]"} → returns text
+
+  doctor-space: POST /validate {space_url:"[llm-worker URL]",spec:{...},pr_number:0,github_repo:"test/test"} → runs tests
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🚫 HARD RULES
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. WORKER_SECRET MUST be checked via X-Worker-Token header on EVERY endpoint including /health.
+
+   /health returns 200 only for authenticated requests (helps doctor confirm auth is working).
+
+2. All Spaces MUST expose port 7860 externally (HF requirement).
+
+3. Models MUST be downloaded at Docker build time. NEVER download at container start.
+
+4. code-sandbox MUST have subprocess timeout=30 and must NOT allow network access in executed code.
+
+5. doctor-space MUST be always-warm (GitHub Actions pings every 4h separately — but the Space itself should have HF Space setting "persistent storage" if available).
+
+6. WORKER_SECRET must come from HF Space Secrets (env var), never hardcoded.
+
+7. All endpoints must return JSON. Never plain text responses.
+
+8. docker-space: doctor-space README.md must have pinned: true in HF Space YAML header.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📋 BUILD REPORT
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Save as: build-reports/part4-spaces.md
+
+ 
+
+# Part 4 Build Report — HF Worker Spaces
+
+Generated: [DATE]
+
+ 
+
+## Deployed Space URLs
+
+LLM_WORKER_URL=[https://username-llm-worker.hf.space]
+
+PDF_WORKER_URL=[https://username-pdf-worker.hf.space]
+
+EMBED_WORKER_URL=[https://username-embed-worker.hf.space]
+
+BROWSER_WORKER_URL=[https://username-browser-worker.hf.space]
+
+CODE_SANDBOX_URL=[https://username-code-sandbox.hf.space]
+
+MEDIA_WORKER_URL=[https://username-media-worker.hf.space]
+
+DOCTOR_SPACE_URL=[https://username-doctor-space.hf.space]
+
+WORKER_SECRET=[describe where stored, not value]
+
+HF_USERNAME=[your HF username]
+
+ 
+
+## Build times per Space (Docker build → RUNNING)
+
+llm-worker: [minutes]
+
+pdf-worker: [minutes]
+
+[etc for all 7]
+
+ 
+
+## Model versions used
+
+llm-worker model: [exact GGUF filename and version]
+
+embed-worker model: [sentence-transformers model name]
+
+media-worker whisper: [variant]
+
+ 
+
+## Test results per Space
+
+[A/B/C/D for each Space: PASS/FAIL + key output]
+
+ 
+
+## Package versions (requirements.txt exact contents)
+
+[per Space]
+
+ 
+
+## Cold start times measured
+
+[GET /health timing after Space was sleeping, for each Space]
+
+ 
+
+## Assumptions made
+
+[list any schema decisions, timeout values, model choices not specified]
+
+ 
+
+## Known issues / skipped
+
+[list]
+
+ 
+
+## For Part 2/3 (VM openclw.json tools section)
+
+[exact tool URLs to add to openclaw.json — ready to paste]
+
+
+
+
+
+
+PART 5 PROMPT — Memory Stack
+
+6 databases · schema init · KEEPER cron · mem_client.py · Snowflake Cortex Search index
+
+
+
+REQUIRES: build-reports/part2-vm.md for VM_IP. All 6 database accounts must be created before running this prompt.
+
+
+
+PART 5 PROMPT
+
+You are an expert in database architecture and Python. Your task is to build Part 5: the complete memory stack for the OpenClaw system.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📚 READ FIRST
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. Read file: build-reports/part2-vm.md → VM_IP, VM_USER
+
+2. Read file: openclaw_project_parts.docx → Section "PART 5 — Memory Stack"
+
+   Study: Boundaries, Status Contract, schema tables, KEEPER cron table
+
+3. Read file: openclaw_architecture_v2.docx → Section 9 (Memory Architecture — all layers)
+
+4. Read file: openclaw_master_report.docx → Section 6 (Memory Architecture)
+
+5. Read: https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-search/cortex-search-overview
+
+6. Read: https://neon.tech/docs/get-started-with-neon/signing-up → select Azure East US 2 region
+
+7. Read: https://upstash.com/docs/redis/overall/restapi → REST commands (no TCP socket)
+
+8. Read: https://learn.microsoft.com/en-us/azure/storage/tables/table-storage-quickstart-portal
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🗺 UNDERSTAND
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+- Why Neon Postgres in Azure East US 2 specifically (not East US)?
+
+- What is the difference between Cortex Search querying and table querying in Snowflake?
+
+- Why upstash-redis not redis-py for the VM (persistent TCP issue)?
+
+- What does the Snowflake PAT auth header look like vs username/password?
+
+- Why 31s sleep between Mistral batch calls in KEEPER cron?
+
+- What is the Snowflake Cortex Search TARGET_LAG setting and what does 1 hour mean?
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔨 BUILD
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Produce these files:
+
+ 
+
+  db/neon_schema.sql              — all CREATE TABLE statements for Neon Postgres
+
+  db/mongodb_schema.py            — pymongo collection + index creation
+
+  db/snowflake_setup.sql          — CREATE TABLE + CREATE CORTEX SEARCH SERVICE statements
+
+  db/test_all_connections.py      — tests all 6 DB connections and prints PASS/FAIL
+
+  src/mem_client.py               — unified Python library wrapping all 6 DBs
+
+  scripts/keeper_cron.py          — KEEPER's 2am compression script (runs via systemd timer)
+
+  scripts/keeper_cron.service     — systemd service file
+
+  scripts/keeper_cron.timer       — systemd timer file (OnCalendar=02:00)
+
+  scripts/backup.sh               — workspace backup to Azure Blob (called from cron)
+
+  scripts/install-memory.sh       — installs all Python packages + sets up systemd timer on VM
+
+ 
+
+Neon Postgres schema (db/neon_schema.sql):
+
+  memory_facts(id UUID PK, content TEXT, category VARCHAR(50), agent_id VARCHAR(20),
+
+               created_at TIMESTAMP, importance_score FLOAT DEFAULT 0.5)
+
+  session_history(id UUID PK, agent_id VARCHAR(20), session_id VARCHAR(100),
+
+                  role VARCHAR(10), content TEXT, tokens INTEGER, created_at TIMESTAMP)
+
+  user_preferences(key VARCHAR(100) PK, value TEXT, updated_at TIMESTAMP)
+
+  deploy_history(id UUID PK, space_name VARCHAR(100), space_url TEXT, pr_number INTEGER,
+
+                 status VARCHAR(20), created_at TIMESTAMP, validated_at TIMESTAMP)
+
+  space_registry(space_name VARCHAR(100) PK, space_url TEXT, worker_secret_ref VARCHAR(50),
+
+                 health_last_ok TIMESTAMP, endpoints_json JSONB)
+
+ 
+
+mem_client.py interface (these exact method names — other parts depend on them):
+
+  class MemClient:
+
+    def search_memory(query: str, limit=5) -> list[dict]   # Cortex Search
+
+    def write_fact(content: str, category: str, agent_id: str)  # Neon
+
+    def get_session(session_id: str) -> list[dict]           # Neon
+
+    def append_session(agent_id, session_id, role, content, tokens)  # Azure Table
+
+    def cache_set(key: str, value: str, ttl_seconds=3600)    # Upstash Redis
+
+    def cache_get(key: str) -> str | None                    # Upstash Redis
+
+    def save_artifact(name, url, metadata: dict)             # MongoDB
+
+    def get_artifact(name: str) -> dict | None               # MongoDB
+
+    def register_space(name, url, secret_ref, endpoints)     # Neon space_registry
+
+    def get_space_registry() -> list[dict]                   # Neon space_registry
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🧪 TEST
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+TEST 1: python db/test_all_connections.py → all 6 PASS
+
+TEST 2: python -c "from src.mem_client import MemClient; m=MemClient(); m.write_fact('test fact','preference','nexus'); print(m.search_memory('test'))"
+
+TEST 3: python -c "from src.mem_client import MemClient; m=MemClient(); m.cache_set('k','v',60); print(m.cache_get('k'))"
+
+TEST 4: systemctl status keeper-cron.timer → active
+
+TEST 5: python scripts/keeper_cron.py --dry-run → runs without error, prints what it would do
+
+TEST 6: python scripts/backup.sh --test → creates tar.gz, uploads to Azure Blob, prints blob URL
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🚫 HARD RULES
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. Neon Postgres region MUST be Azure East US 2. Check during account setup.
+
+2. Use upstash-redis (REST) not redis-py (TCP). The VM may restart; TCP connections break.
+
+3. Snowflake PAT auth, never username/password. authenticator='oauth', token=SF_PAT.
+
+4. keeper_cron.py MUST sleep 31 seconds between each Mistral API call (2 RPM limit).
+
+5. mem_client.py method names are FIXED as listed above — other parts import these exact names.
+
+6. All DB credentials MUST come from environment variables. No hardcoding.
+
+7. mem_client.py must handle connection failures gracefully (retry once, then raise with clear error).
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📋 BUILD REPORT
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Save as: build-reports/part5-memory.md
+
+ 
+
+# Part 5 Build Report — Memory Stack
+
+Generated: [DATE]
+
+ 
+
+## Database Connection Strings (names only, not values)
+
+REDIS_REST_URL=[env var name only]
+
+REDIS_REST_TOKEN=[env var name only]
+
+NEON_DATABASE_URL=[env var name only]
+
+MONGODB_URI=[env var name only]
+
+SF_ACCOUNT=[env var name only]
+
+SF_PAT=[env var name only]
+
+AZURE_STORAGE_CONNECTION_STRING=[env var name only]
+
+ 
+
+## Neon Region confirmed
+
+NEON_REGION=[actual region selected — must be Azure East US 2]
+
+ 
+
+## Snowflake Cortex Search Service
+
+SF_SEARCH_SERVICE_NAME=[name used in CREATE CORTEX SEARCH SERVICE]
+
+SF_DATABASE=[database name]
+
+SF_SCHEMA=[schema name]
+
+SF_WAREHOUSE=[warehouse name and size]
+
+TARGET_LAG=[value set]
+
+ 
+
+## mem_client.py method signatures (exact)
+
+[paste the class definition with docstrings]
+
+ 
+
+## KEEPER cron timing
+
+CRON_SCHEDULE=[OnCalendar value]
+
+COMPRESSION_STEPS=[list the 6 steps with timings]
+
+MISTRAL_KEYS_USED=[how many, which env var names]
+
+ 
+
+## Test results
+
+TEST 1 — all connections: [list each DB: PASS/FAIL]
+
+TEST 2 — write+search: [output]
+
+TEST 3 — cache: [output]
+
+TEST 4 — timer status: [output]
+
+TEST 5 — dry-run: [output]
+
+TEST 6 — backup: [blob URL created]
+
+ 
+
+## Python packages installed (pip list filtered)
+
+[relevant packages with versions]
+
+ 
+
+## Assumptions
+
+[any schema decisions, timeout values, index configs not specified in docs]
+
+ 
+
+## Known issues / skipped
+
+[list]
+
+
+
+
+
+
+PART 6 PROMPT — Doctor Space + GitHub Actions CI/CD
+
+4 GH Action workflows · auto-merge · keepalive · deploy-on-push · revert workflow
+
+
+
+REQUIRES: part2 (VM_IP, VM_SSH_KEY), part4 (DOCTOR_SPACE_URL, all Space URLs), part7 (BOT_TOKEN, CHAT_ID).
+
+
+
+PART 6 PROMPT
+
+You are an expert in GitHub Actions and CI/CD pipelines. Your task is to build Part 6: the doctor-space integration and all GitHub Actions workflows.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📚 READ FIRST
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. Read files: build-reports/part2-vm.md, part4-spaces.md, part7-telegram.md
+
+2. Read file: openclaw_project_parts.docx → Section "PART 6 — Doctor Space + CI/CD"
+
+3. Read file: openclaw_architecture_v2.docx → Section 12 (Doctor Space — CI/CD Validator)
+
+   Get exact 7-test suite logic and post-merge monitoring flow
+
+4. Read: https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions
+
+5. Read: https://github.com/appleboy/ssh-action — the SSH deploy action
+
+6. Read: https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/using-github-cli-in-workflows
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🗺 UNDERSTAND
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+- How does validate-pr.yml extract the Space URL from the PR body?
+
+- What branch protection rule makes doctor a required status check?
+
+- How does gh pr merge --squash work — does it need a token? What scope?
+
+- What does the revert workflow actually commit to trigger a redeploy?
+
+- How does the keepalive workflow know which Space URLs to ping?
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔨 BUILD
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Create these files:
+
+ 
+
+  .github/workflows/deploy.yml          — push to main → SSH deploy → restart openclaw
+
+  .github/workflows/validate-pr.yml     — PR open → doctor validate → auto-merge or close
+
+  .github/workflows/keepalive.yml       — scheduled every 20h → ping all 7 Space /health
+
+  .github/workflows/revert.yml          — workflow_dispatch + doctor trigger → git revert → redeploy
+
+  scripts/doctor_client.py              — Python helper to call doctor-space /validate from Actions
+
+  scripts/notify.py                     — Telegram notify helper (shared with Part 7 — check if exists first)
+
+ 
+
+GitHub Actions secrets needed (document these):
+
+  VM_HOST, VM_USER, VM_SSH_KEY (from Part 2)
+
+  GATEWAY_TOKEN (from Part 2)
+
+  DOCTOR_SPACE_URL, WORKER_SECRET (from Part 4)
+
+  BOT_TOKEN, CHAT_ID (from Part 7)
+
+  GH_PAT (repo + codespace + workflow + packages scopes)
+
+  LLM_WORKER_URL, PDF_WORKER_URL, EMBED_WORKER_URL,
+
+  BROWSER_WORKER_URL, CODE_SANDBOX_URL, MEDIA_WORKER_URL (from Part 4)
+
+ 
+
+validate-pr.yml logic:
+
+  1. Extract SPACE_URL from PR body: grep for line matching "SPACE_URL=https://..."
+
+  2. POST to DOCTOR_SPACE_URL/validate with {space_url, pr_number, github_repo}
+
+  3. Poll for response (doctor may take up to 20min for Test 1)
+
+  4. If verdict.passed == true: gh pr merge --squash --auto
+
+  5. If verdict.passed == false: gh pr close + POST to HF API delete repo (space_url)
+
+  6. Post verdict as PR comment with test table
+
+  7. Send Telegram notification (INFO silent for pass, WARN for close)
+
+ 
+
+deploy.yml logic:
+
+  1. appleboy/ssh-action: cd ~/.openclaw && git pull
+
+  2. systemctl restart openclaw
+
+  3. Sleep 5s
+
+  4. openclaw gateway status → must show "running"
+
+  5. Send Telegram INFO silent notification
+
+ 
+
+keepalive.yml — ping every Space URL + ROUTER_URL:
+
+  matrix strategy: [LLM_WORKER_URL, PDF_WORKER_URL, EMBED_WORKER_URL,
+
+                    BROWSER_WORKER_URL, CODE_SANDBOX_URL, MEDIA_WORKER_URL, DOCTOR_SPACE_URL]
+
+  For each: curl -f -H "X-Worker-Token: $WORKER_SECRET" $URL/health
+
+  If any fail: send Telegram WARN with Space name
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🧪 TEST
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+TEST 1: Push a trivial commit to main → verify deploy.yml runs → openclaw restarted
+
+TEST 2: Open a test PR with a valid Space URL in body → doctor runs → auto-merges
+
+TEST 3: Open a test PR with a broken Space URL → doctor fails → PR closed
+
+TEST 4: Manually trigger keepalive.yml → all 7 Spaces return healthy
+
+TEST 5: Manually trigger revert.yml → revert commit pushed → deploy.yml triggers → Telegram notification received
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🚫 HARD RULES
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. GH_PAT secret must never appear in any workflow logs. Use secrets.GH_PAT in workflow yaml.
+
+2. validate-pr.yml must post a PR comment with test results BEFORE merging or closing.
+
+3. deploy.yml must verify gateway is running AFTER restart (not just assume success).
+
+4. keepalive.yml must run every 20 hours MAX (HF sleeps after 48h idle).
+
+5. Branch protection: main requires doctor check to pass before merge is allowed.
+
+6. revert.yml is workflow_dispatch only. Never triggered automatically on its own.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📋 BUILD REPORT
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Save as: build-reports/part6-cicd.md
+
+ 
+
+# Part 6 Build Report — Doctor Space + CI/CD
+
+Generated: [DATE]
+
+ 
+
+## Repository Setup
+
+GH_REPO_URL=[https://github.com/username/openclaw-hf-workers]
+
+WORKERS_REPO=[same]
+
+BRANCH_PROTECTION=[confirm required checks: doctor-validate, required]
+
+ 
+
+## GH Actions Secrets registered (names only)
+
+[list all secrets added to the repo]
+
+ 
+
+## Workflow files created
+
+[list with their exact trigger conditions]
+
+ 
+
+## PR body format BUILDER must use
+
+[exact regex used to extract SPACE_URL from PR body]
+
+[template BUILDER should put in PR body]
+
+ 
+
+## Test results
+
+TEST 1 — deploy on push: [Actions run URL + PASS/FAIL]
+
+TEST 2 — auto-merge on pass: [Actions run URL + PR URL]
+
+TEST 3 — close on fail: [Actions run URL + confirmation PR closed]
+
+TEST 4 — keepalive: [run URL + all Spaces healthy]
+
+TEST 5 — revert trigger: [run URL + confirmation]
+
+ 
+
+## doctor-space /validate response format
+
+[actual JSON response from a test run — paste the full object]
+
+ 
+
+## Assumptions
+
+[list]
+
+ 
+
+## Known issues / skipped
+
+[list]
+
+
+
+
+
+
+PART 7 PROMPT — Telegram Control Panel
+
+BotFather setup · notify.py · getUpdates polling daemon · two-way commands · systemd service
+
+
+
+REQUIRES: build-reports/part2-vm.md for VM access. Shortest part — build this early (Session 3 recommended).
+
+
+
+PART 7 PROMPT
+
+You are an expert in Python and the Telegram Bot API. Your task is to build Part 7: the complete Telegram control panel for OpenClaw.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📚 READ FIRST
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. Read file: build-reports/part2-vm.md → VM_IP, VM_USER, GATEWAY_URL
+
+2. Read file: openclaw_project_parts.docx → Section "PART 7 — Telegram Control"
+
+   Get: exact command list, notify.py function signatures, Status Contract
+
+3. Read file: openclaw_architecture_v2.docx → Section 11 (Telegram Control Panel)
+
+   Get: exact notification templates, severity levels, two-way command table
+
+4. Read: https://core.telegram.org/bots/api#sendmessage
+
+5. Read: https://core.telegram.org/bots/api#getupdates
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🗺 UNDERSTAND
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+- What is disable_notification and when is it used vs not?
+
+- Why polling not webhooks for the command receiver?
+
+- How does offset work in getUpdates to avoid processing the same message twice?
+
+- What exactly does the 'status' command need to query? (which systems)
+
+- How does the 'pause' command stop BUILDER without modifying openclaw.json?
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔨 BUILD
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+  src/notify.py              — sendMessage helper with severity levels (used by ALL other parts)
+
+  src/telegram_daemon.py     — getUpdates polling loop + command dispatcher
+
+  scripts/telegram.service   — systemd service for telegram_daemon.py
+
+  scripts/install-telegram.sh — installs service on VM
+
+  scripts/get-chat-id.sh     — helper: calls getUpdates and parses CHAT_ID
+
+  docs/SETUP.md              — 5-step Telegram setup guide
+
+ 
+
+notify.py MUST have these exact function names (other parts import them):
+
+  notify_info(text: str, silent: bool = True) → None
+
+  notify_warn(text: str) → None
+
+  notify_fatal(text: str, pr_url: str = None) → None
+
+  notify_status(data: dict) → None
+
+ 
+
+telegram_daemon.py command handlers:
+
+  "approve" → POST https://api.github.com/repos/{WORKERS_REPO}/pulls/{last_pr_number}/merge
+
+              (store last_pr_number when doctor sends FATAL notification containing PR URL)
+
+  "close"   → PATCH /pulls/{last_pr_number} {state:closed} + DELETE hf space via huggingface_hub
+
+  "revert"  → POST /repos/{WORKERS_REPO}/actions/workflows/revert.yml/dispatches {ref:main}
+
+  "status"  → query Snowflake credits + all Space URLs /health + git rev-parse HEAD on VM via subprocess
+
+              → format as readable message, send back via notify_status()
+
+  "pause"   → touch /tmp/builder_paused → send confirmation
+
+  "resume"  → rm -f /tmp/builder_paused → send confirmation
+
+  "whoami"  → read openclaw.json agents.list + space_registry from Neon → format summary
+
+  any other → send "Unknown command. Available: approve close revert status pause resume whoami"
+
+ 
+
+Security in telegram_daemon.py:
+
+  BEFORE acting on any message: assert message.chat.id == int(CHAT_ID) else ignore completely
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🧪 TEST
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+TEST 1: python src/notify.py --test-info → sends INFO message to Telegram (silent)
+
+TEST 2: python src/notify.py --test-warn → sends WARN message (with buzz)
+
+TEST 3: python src/notify.py --test-fatal → sends FATAL message (with buzz + red emoji)
+
+TEST 4: systemctl status telegram-daemon → active (running)
+
+TEST 5: Send "status" in Telegram → bot replies with system status within 60s
+
+TEST 6: Send "pause" → bot confirms paused → check /tmp/builder_paused exists on VM
+
+TEST 7: Send "resume" → bot confirms resumed → check /tmp/builder_paused deleted on VM
+
+TEST 8: Send "badcommand" → bot sends unknown command message
+
+TEST 9: From a different Telegram account send "status" → bot does NOT reply (security check)
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🚫 HARD RULES
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. CHAT_ID validation MUST happen before ANY command execution. No exceptions.
+
+2. Function names in notify.py are FIXED: notify_info, notify_warn, notify_fatal, notify_status.
+
+3. Polling interval: 30 seconds. Not shorter (avoids Telegram rate limits).
+
+4. telegram_daemon.py must handle getUpdates timeouts gracefully (retry, don't crash).
+
+5. BOT_TOKEN must come from environment variable only. Never hardcoded.
+
+6. 'pause' command uses /tmp/builder_paused file, NOT openclaw.json modification.
+
+7. 'status' command must complete in <30s. If any check hangs, timeout it individually.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📋 BUILD REPORT
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Save as: build-reports/part7-telegram.md
+
+ 
+
+# Part 7 Build Report — Telegram Control Panel
+
+Generated: [DATE]
+
+ 
+
+## Bot Details
+
+BOT_USERNAME=[@yourbotname]
+
+BOT_TOKEN=[env var name only: BOT_TOKEN]
+
+CHAT_ID=[env var name only: CHAT_ID]
+
+TELEGRAM_NOTIFY_URL=https://api.telegram.org/bot{BOT_TOKEN}/sendMessage
+
+ 
+
+## notify.py location on VM
+
+NOTIFY_PY_PATH=[exact path, e.g. /home/azureuser/openclaw/src/notify.py]
+
+ 
+
+## Import pattern for other parts
+
+from [module_path] import notify_info, notify_warn, notify_fatal, notify_status
+
+ 
+
+## systemd service
+
+SERVICE_NAME=telegram-daemon
+
+SERVICE_FILE=[path]
+
+POLLING_INTERVAL_SECONDS=30
+
+ 
+
+## Test results
+
+TEST 1 — info: [PASS + Telegram screenshot description]
+
+TEST 2 — warn: [PASS]
+
+TEST 3 — fatal: [PASS]
+
+TEST 4 — daemon active: [systemctl output]
+
+TEST 5 — status command: [first 100 chars of bot reply]
+
+TEST 6 — pause: [PASS + /tmp/builder_paused confirmed]
+
+TEST 7 — resume: [PASS + file deleted confirmed]
+
+TEST 8 — unknown command: [bot reply text]
+
+TEST 9 — security: [PASS — different account ignored]
+
+ 
+
+## Python packages used
+
+[pip list filtered to telegram/requests/etc]
+
+ 
+
+## Assumptions
+
+[list]
+
+ 
+
+## For all other parts to consume
+
+BOT_TOKEN=[env var name: BOT_TOKEN]
+
+CHAT_ID=[env var name: CHAT_ID]
+
+NOTIFY_IMPORT=from src.notify import notify_info, notify_warn, notify_fatal, notify_status
+
+
+
+
+
+
+PART 8 PROMPT — Builder Self-Growing Loop
+
+BUILDER agent Codespace SSH build cycle · gap detection · HF deploy · PR flow · DEPLOY-VALIDATOR sub-agent
+
+
+
+REQUIRES ALL PARTS 1–7 COMPLETE AND VERIFIED. Read ALL 7 build reports before starting.
+
+
+
+PART 8 PROMPT
+
+You are an expert in agentic systems and GitHub automation. Your task is to build Part 8: the BUILDER self-growing loop that allows OpenClaw to autonomously extend its own capabilities.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📚 READ FIRST — read ALL of these before writing any code
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. Read ALL build reports: part1 through part7 — understand the complete system state
+
+2. Read file: openclaw_project_parts.docx → Section "PART 8 — Builder Self-Growing Loop"
+
+   Study: Full Build Loop 14-step table, Safety Rules, Status Contract
+
+3. Read file: openclaw_architecture_v2.docx → Section 8 (Self-Growing Loop — Detailed Flow)
+
+4. Read file: openclaw_architecture_v2.docx → Section 2.6 (BUILDER Agent) and 3 (Sub-Agents)
+
+5. Read: https://docs.github.com/en/rest/codespaces — all Codespace management endpoints
+
+6. Read: https://cli.github.com/manual/gh_codespace_ssh — gh cs ssh --command flag
+
+7. Read: https://huggingface.co/docs/huggingface_hub/en/package_reference/hf_api — create_repo, upload_file, delete_repo
+
+8. Read: https://huggingface.co/api/spaces/{repo_id} — poll runtime.stage
+
+9. Read file: build-reports/part3-agents.md → BUILDER's workspace path, SOUL.md location
+
+10. Read file: build-reports/part6-cicd.md → PR body format, WORKERS_REPO URL, validate-pr.yml trigger
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🗺 UNDERSTAND
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+- Why does BUILDER only gh cs ssh -- never exec directly on the VM?
+
+- What is the exact mutex mechanism (/tmp/builder_building) and when is it set/cleared?
+
+- How does BUILDER embed the Space URL in the PR body so validate-pr.yml can extract it?
+
+- What happens if Codespace takes >30 minutes? (budget protection rule)
+
+- How does DEPLOY-VALIDATOR sub-agent differ from BUILDER polling itself?
+
+- What exact MEMORY.md format does gap detection read? (gap:type:count)
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔨 BUILD
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Produce these files:
+
+ 
+
+  src/builder/gap_detector.py        — reads MEMORY.md, identifies gaps meeting threshold
+
+  src/builder/spec_writer.py         — given gap type, writes app.py+Dockerfile+requirements.txt+test_payloads.json
+
+  src/builder/codespace_manager.py   — create/start/poll/stop Codespace via GitHub REST API
+
+  src/builder/space_deployer.py      — create HF Space + upload files via huggingface_hub
+
+  src/builder/pr_manager.py          — open PR with correct body format + embed Space URL
+
+  src/builder/build_loop.py          — orchestrates all above in the 14-step sequence
+
+  src/builder/templates/             — Dockerfile + app.py templates per Space type
+
+    templates/fastapi_base/Dockerfile
+
+    templates/fastapi_base/app.py    — template with {{SPACE_NAME}} {{ENDPOINTS}} placeholders
+
+    templates/llama_cpp/Dockerfile   — llm variant
+
+  workspaces/builder/skills/deploy.md  — (update) add Codespace SSH patterns from this build
+
+  workspaces/builder/skills/self-grow.md — (update) add gap format + spec templates
+
+  scripts/test-build-loop.sh         — end-to-end test with a simple echo Space
+
+ 
+
+build_loop.py must implement the full 14-step sequence:
+
+  Step 1: gap_detector.py → find gaps in MEMORY.md with count >= 3
+
+  Step 2: Check /tmp/builder_paused (abort if exists) + /tmp/builder_building (abort if exists)
+
+  Step 3: Set /tmp/builder_building = "1" (mutex acquired)
+
+  Step 4: spec_writer.py → generate files to workspace/tmp/
+
+  Step 5: codespace_manager.py → wake/create Codespace, poll Available (90s timeout)
+
+  Step 6: scp spec files to Codespace + gh cs ssh --command 'cd /workspace && python test_worker.py'
+
+          If tests fail → log failure, stop Codespace, release mutex, write MEMORY.md entry, return
+
+  Step 7: space_deployer.py → create HF repo + upload files
+
+  Step 8: codespace_manager.py → stop Codespace (release core-hours)
+
+  Step 9: pr_manager.py → open PR on WORKERS_REPO
+
+          PR body MUST contain exactly: "SPACE_URL=https://username-space-name.hf.space"
+
+  Step 10: poll PR status (validate-pr.yml handles doctor validation — wait for PR merge or close)
+
+           poll every 60s, timeout 25 minutes
+
+  Step 11a: if PR merged → write success to MEMORY.md + Snowflake + send notify_info
+
+  Step 11b: if PR closed → write failure reason from PR comments to MEMORY.md + send notify_info silent
+
+  Step 12: monitor new Space /health every 60s for 10 minutes (post-merge only)
+
+           if unhealthy → trigger revert.yml via GH API + send notify_warn
+
+  Step 13: Release /tmp/builder_building mutex
+
+  Step 14: Update space_registry in Neon via mem_client.register_space()
+
+ 
+
+Codespace budget protection in codespace_manager.py:
+
+  - Track start time when Codespace becomes Available
+
+  - If time elapsed > 1800s (30 min) → force stop + write "timeout" failure to MEMORY.md
+
+ 
+
+DEPLOY-VALIDATOR sub-agent definition in openclaw.json:
+
+  id: "deploy-validator"
+
+  model: "snowflake/llama3.1-8b"
+
+  agentDir: ~/.openclaw/workspace-deploy-validator
+
+  tools.allow: ["read", "snowflake_search"]  (read-only)
+
+  SOUL.md: "Deployment validator. Polls HF API until Space RUNNING. Interprets doctor verdict JSON. Returns {passed:bool, reason:str}."
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🧪 TEST
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+TEST 1: python src/builder/gap_detector.py → with fake MEMORY.md containing "gap:echo-worker:4"
+
+        → detects and returns the gap
+
+TEST 2: python src/builder/spec_writer.py --type echo-worker
+
+        → generates app.py + Dockerfile + requirements.txt + test_payloads.json in workspace/tmp/
+
+TEST 3: python src/builder/codespace_manager.py --action create --dry-run
+
+        → shows what API call would be made (no actual Codespace created)
+
+TEST 4: Full integration test: bash scripts/test-build-loop.sh
+
+        This test:
+
+        - Writes "gap:echo-worker:4" to MEMORY.md
+
+        - Runs build_loop.py
+
+        - Verifies Codespace woken → spec deployed → HF Space created → PR opened
+
+        - Doctor validates echo-worker (it's a trivial Space — should pass)
+
+        - Verifies PR auto-merged
+
+        - Verifies new Space appears in space_registry in Neon
+
+        - Verifies Telegram INFO notification received
+
+        - Clean up: delete echo-worker Space after test
+
+ 
+
+TEST 5: Test pause: touch /tmp/builder_paused → run build_loop.py → verify it exits cleanly
+
+TEST 6: Test mutex: set /tmp/builder_building → run build_loop.py → verify it does not start second build
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🚫 HARD RULES — these are system safety rules, not preferences
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+1. BUILDER NEVER runs exec directly on the VM. Only gh cs ssh --command. Enforce in code.
+
+2. BUILDER NEVER pushes to main directly. Always PR. build_loop.py must not have a push-to-main path.
+
+3. /tmp/builder_building mutex: set at start of Step 3, cleared at Step 13. If process crashes, cleared on next run start.
+
+4. Space naming: MUST be {HF_USERNAME}/worker-{type}-{int(time.time())}. No other format.
+
+5. PR body MUST contain the line "SPACE_URL=https://..." as a standalone line (validate-pr.yml parses this regex).
+
+6. Codespace 30min budget: build_loop.py MUST stop Codespace if elapsed > 1800s.
+
+7. BUILDER cannot modify SOUL.md, AGENTS.md, or any other agent's workspace files.
+
+8. build_loop.py must write a MEMORY.md entry for EVERY outcome (success, failure, timeout) — not just failures.
+
+ 
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📋 BUILD REPORT
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ 
+
+Save as: build-reports/part8-builder.md
+
+ 
+
+# Part 8 Build Report — Builder Self-Growing Loop
+
+Generated: [DATE]
+
+ 
+
+## Codespace Configuration
+
+CODESPACE_REPO=[repo used for Codespace creation]
+
+CODESPACE_MACHINE_TYPE=[machine type — 4-core / 8-core etc]
+
+CODESPACE_INACTIVITY_TIMEOUT_MINUTES=30
+
+GH_CODESPACE_TOKEN=[env var name]
+
+ 
+
+## HF Configuration
+
+HF_USERNAME=[HF username used for Space naming]
+
+SPACE_NAME_FORMAT={HF_USERNAME}/worker-{type}-{timestamp}
+
+HF_TOKEN=[env var name]
+
+ 
+
+## Space registry entry format
+
+[paste example entry from Neon space_registry after TEST 4]
+
+ 
+
+## PR body format (exact template)
+
+[paste the exact PR body template build_loop.py generates]
+
+ 
+
+## MEMORY.md gap format read by gap_detector.py
+
+[exact line format: gap:{type}:{count}]
+
+ 
+
+## MEMORY.md success/failure entry format
+
+[exact format written after a build cycle]
+
+ 
+
+## Test results
+
+TEST 1 — gap detect: [output]
+
+TEST 2 — spec write: [files created + sizes]
+
+TEST 3 — dry-run: [API call shown]
+
+TEST 4 — full integration: [complete pass/fail log with timing]
+
+TEST 5 — pause test: [PASS]
+
+TEST 6 — mutex test: [PASS]
+
+ 
+
+## Template Spaces available
+
+[list Dockerfile templates created in templates/]
+
+ 
+
+## Python packages
+
+[relevant imports and versions]
+
+ 
+
+## Assumptions
+
+[any gap threshold, timing, polling interval decisions]
+
+ 
+
+## Known issues / skipped
+
+[list]
+
+ 
+
+## For NEXUS to trigger BUILDER (the trigger pattern)
+
+[exact MEMORY.md line NEXUS should write to trigger a gap]
+
+[exact sessions_spawn call format to trigger BUILDER build cycle]
+
+
+
+
+
+
+Quick Reference — Build Reports Location & Format
+
+
+
+Store all build reports in a /build-reports/ folder in your main project repo. Commit after each part completes.
+
+
+
+File
+
+Key variables inside
+
+Parts that read it
+
+Critical outputs
+
+part1-router.md
+
+ROUTER_URL, ROUTER_SECRET, CF_WORKER_NAME
+
+2,3,4,5,6,7,8
+
+Deployed router URL — everything else points here
+
+part2-vm.md
+
+VM_IP, VM_USER, GATEWAY_URL, GATEWAY_TOKEN
+
+3,5,6,7,8
+
+SSH access details for all deployment scripts
+
+part3-agents.md
+
+Agent IDs, workspace paths, model bindings
+
+8
+
+sessions_spawn IDs — BUILDER uses these to spawn sub-agents
+
+part4-spaces.md
+
+7× Space URLs, WORKER_SECRET, HF_USERNAME
+
+2,3,6,7,8
+
+Space URLs go into openclaw.json tools section
+
+part5-memory.md
+
+7× DB env var names, mem_client.py method names
+
+3,6,7,8
+
+Import path for mem_client — all agents use this
+
+part6-cicd.md
+
+WORKERS_REPO, PR body format, doctor response schema
+
+8
+
+PR format BUILDER must follow exactly
+
+part7-telegram.md
+
+BOT_TOKEN env name, CHAT_ID env name, notify.py import path
+
+all parts
+
+Import path for notify functions
+
+part8-builder.md
+
+Space name format, MEMORY.md gap format, trigger pattern
+
+future builds
+
+How to trigger BUILDER from NEXUS or manually
+
+Page   ·  Copy each prompt block verbatim into your agentic IDE  ·  Store build reports in /build-reports/

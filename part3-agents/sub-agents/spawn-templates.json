@@ -1,0 +1,65 @@
+{
+  "sub_agents": [
+    {
+      "id": "pdf-analyst",
+      "parent": "researcher",
+      "model": "mistral-7b",
+      "provider": "snowflake",
+      "tools_allow": ["read", "pdf_hf"],
+      "tools_deny": ["exec", "write", "bash", "sessions_spawn"],
+      "sandbox": "non-main",
+      "auto_terminate": true,
+      "description": "Single-task PDF extraction and summarisation"
+    },
+    {
+      "id": "code-reviewer",
+      "parent": "coder",
+      "model": "codestral-latest",
+      "provider": "codestral_bypass",
+      "tools_allow": ["read"],
+      "tools_deny": ["exec", "write", "bash", "sessions_spawn"],
+      "sandbox": "non-main",
+      "auto_terminate": true,
+      "description": "Read-only code review pass, no file writes"
+    },
+    {
+      "id": "deploy-validator",
+      "parent": "builder",
+      "model": "llama3.1-8b",
+      "provider": "snowflake",
+      "tools_allow": ["read", "hf_api_poll"],
+      "tools_deny": ["exec", "write", "bash", "github_api", "sessions_spawn"],
+      "sandbox": "non-main",
+      "auto_terminate": true,
+      "description": "Polls HF build status, interprets doctor verdict, triggers merge or close"
+    },
+    {
+      "id": "media-analyst",
+      "parent": "researcher",
+      "model": "mistral-7b",
+      "provider": "snowflake",
+      "tools_allow": ["read", "media_hf"],
+      "tools_deny": ["exec", "write", "bash", "sessions_spawn"],
+      "sandbox": "non-main",
+      "auto_terminate": true,
+      "description": "Transcription, OCR, and image captioning via media-worker Space"
+    },
+    {
+      "id": "data-analyst",
+      "parent": "nexus",
+      "model": "llama3.3-70b",
+      "provider": "snowflake",
+      "tools_allow": ["read", "embed_hf", "neon_read", "snowflake_search"],
+      "tools_deny": ["exec", "write", "bash", "sessions_spawn"],
+      "sandbox": "non-main",
+      "auto_terminate": true,
+      "description": "Embedding queries, Neon SQL, Snowflake analytics — spawned directly by NEXUS"
+    }
+  ],
+  "spawn_rules": {
+    "maxSpawnDepth": 2,
+    "maxChildrenPerAgent": 5,
+    "maxConcurrent": 8,
+    "loopDetection": true
+  }
+}

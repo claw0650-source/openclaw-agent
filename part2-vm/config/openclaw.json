@@ -1,0 +1,26 @@
+{
+  "gateway": {
+    "bind": "loopback",
+    "port": 18789,
+    "auth": {
+      "type": "token",
+      "tokenVar": "GATEWAY_TOKEN"
+    }
+  },
+  "constraints": {
+    "maxMemoryMB": 600,
+    "maxConcurrentSessions": 2,
+    "sandbox": "strict"
+  },
+  "model": {
+    "baseURL": "https://openclaw-llm-router.fasg-router.workers.dev/v1",
+    "apiKey": "ROUTER_SECRET_FROM_ENV",
+    "defaultId": "snowflake-cortex-llama"
+  },
+  "tools": {
+    "exec": {
+      "ask": "off",
+      "denyList": ["rm -rf /", "mkfs", "dd"]
+    }
+  }
+}

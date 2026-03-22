@@ -1,0 +1,15 @@
+[Unit]
+Description=OpenClaw Telegram Control Daemon
+After=network.target
+
+[Service]
+Type=simple
+User=azureuser
+EnvironmentFile=/etc/environment
+WorkingDirectory=/home/azureuser/openclaw/part7-telegram
+ExecStart=/usr/bin/python3 /home/azureuser/openclaw/part7-telegram/src/telegram_daemon.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

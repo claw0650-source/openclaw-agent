@@ -1,0 +1,2208 @@
+OpenClaw Autonomous Agent — Master Architecture Report  ·  CONFIDENTIAL
+
+OpenClaw
+
+Autonomous Free Agent — Master Architecture Report
+
+v1.0  ·  March 2026  ·  Confidential
+
+
+
+
+
+1. Executive Summary
+
+
+
+This report documents the complete architecture for deploying OpenClaw as a fully autonomous, self-growing AI agent system using $0/month in sustained operational costs. The stack combines a free Azure student VM as the central orchestrator with a multi-tier LLM router (Cloudflare Workers), specialist HuggingFace Spaces workers, multiple free-tier databases, and a self-improvement loop that allows OpenClaw to design, build, validate, and deploy new microservices autonomously.
+
+
+
+Dimension
+
+Value
+
+Total API keys / accounts
+
+30
+
+Total cash credits (USD)
+
+$450+  (Fireworks $30 + Modal $20 + DO $200 + Azure $100 + AMD $100)
+
+Snowflake credits (expiring)
+
+800 credits (~60 days)
+
+Sustained real-time RPM
+
+300+ sustained · 30,000+ burst (Fireworks spike ceiling)
+
+GPU sprint compute
+
+~50h AMD MI300X + ~72h Modal A10G paid + 120h/mo Modal free (4 accts)
+
+Permanent free LLM floor
+
+Lightning AI (120 RPM) + HF Space llm-worker + Mistral batch
+
+Monthly cost after credits expire
+
+$0 — permanent free tier stack sustains indefinitely
+
+VMs available
+
+2 — Azure B2ats_v2 (free) + DigitalOcean 2GB Droplet ($12/mo from $200 credit)
+
+
+
+2. System Architecture
+
+
+
+The architecture has five logical tiers, each with a dedicated responsibility. No tier overlaps in function.
+
+
+
+TIER
+
+COMPONENT
+
+PURPOSE
+
+COST
+
+0 — Dedicated Code Lane
+
+Codestral (3 keys, personal)
+
+All exec/write/bash tool calls + FIM (fill-in-middle). Bypasses router entirely. Only model with FIM endpoint.
+
+Free · personal key
+
+1 — Router Tier 1
+
+Snowflake Cortex
+
+Primary LLM inference. Smart model routing by task type. Burns expiring 800 credits first. Cortex Search replaces Mem0+Chroma.
+
+800 credits · 60d
+
+2 — Router Tier 2a
+
+Fireworks AI (5 keys × $6)
+
+Highest burst RPM (6,000 RPM/key). Speed-critical tasks. Llama 4, Qwen3-235B, DeepSeek R1.
+
+$30 credit
+
+2 — Router Tier 2b
+
+DigitalOcean Gradient AI
+
+OpenAI/Anthropic/Meta/Mistral via one key. OpenAI-compatible. Backed by $200 GitHub Pack credit.
+
+$200 DO credit
+
+2 — Router Tier 2c
+
+Lightning AI (8 keys × ~15 RPM)
+
+120 RPM pooled · 30M context each · permanent free workhorse.
+
+Free · permanent
+
+3 — Router Floor
+
+HF Space llm-worker
+
+Qwen3-8B Q4 self-hosted on free 16GB Space. Never rate-limited. GH Actions keeps alive.
+
+Free · permanent
+
+Batch Only
+
+Mistral API (4 keys)
+
+2 RPM per key = 8 RPM total. 4B tokens/month. Nightly MEMORY.md compression cron only. Never in router.
+
+Free · 4B tok/mo
+
+GPU Sprint
+
+AMD MI300X + Modal AI
+
+AMD: 50h 192GB HBM3 for benchmarking (use within 30d). Modal: $30/mo free × 4 accts = 120h/mo A10G free + $20 paid.
+
+$100 AMD · $30+/mo Modal
+
+
+
+3. Complete Resource Inventory
+
+
+
+3.1 Infrastructure & VMs
+
+Service
+
+Spec
+
+Cost / Month
+
+Duration
+
+Primary Use
+
+Azure B2ats_v2 VM
+
+2 vCPU AMD EPYC · 1 GiB RAM · 64 GB OS disk · 20% CPU baseline, bursts to 100%
+
+$0 (750h/mo free)
+
+12 months student
+
+Primary orchestrator · OpenClaw gateway · Nginx · systemd
+
+DigitalOcean 2GB Droplet
+
+2 vCPU · 2 GB RAM · 60 GB SSD · full dedicated (not burstable)
+
+~$12 from $200 credit
+
+~16 months
+
+Staging VM · blue-green deploys · failover if Azure crashes
+
+Cloudflare Workers + KV
+
+100K req/day · <1ms edge · KV store for cooldown TTLs
+
+$0
+
+Forever
+
+LLM router host · key rotation · 429 handling
+
+GitHub Actions
+
+2,000 min/month free · CI/CD · cron schedules · PR automation
+
+$0 (Student Pack)
+
+Forever
+
+Deploy on push · doctor Space trigger · HF Space keepalive pings
+
+GitHub Codespaces
+
+120 core-hours/month · 8–32 GB RAM · 4–8 cores
+
+$0 (Student Pack)
+
+Forever
+
+OpenClaw self-build environment · npm install · tsc · Docker builds
+
+
+
+3.2 LLM Provider Rate Limits & Context Windows
+
+Provider
+
+Keys
+
+RPM (per key)
+
+RPM (pooled)
+
+Context Window
+
+Tool Calling
+
+Type
+
+Codestral (Mistral)
+
+3
+
+Personal · no org limit
+
+3× personal
+
+256K tokens
+
+Yes
+
+Code tasks + FIM only
+
+Snowflake Cortex
+
+1 PAT
+
+Rate limited by Snowflake SLA
+
+Unlimited within credits
+
+128K–200K (model-dep)
+
+Yes
+
+Primary router
+
+Fireworks AI
+
+5
+
+10 RPM (no card) · 6,000 RPM spike (with card)
+
+30,000 burst
+
+128K–1M (model-dep)
+
+Yes
+
+Router Tier 2a
+
+DigitalOcean Gradient
+
+1
+
+Platform-managed · serverless autoscale
+
+Auto-scaled
+
+1M (Claude Sonnet 4.6)
+
+Yes
+
+Router Tier 2b
+
+Lightning AI
+
+8
+
+~15 RPM
+
+~120 RPM
+
+30M tokens each
+
+Yes (model-dep)
+
+Router Tier 2c
+
+HF Space llm-worker
+
+1 (own)
+
+Unlimited (self-hosted)
+
+Unlimited
+
+32K–128K (Qwen3-8B)
+
+Yes (llama.cpp)
+
+Router floor · permanent
+
+Mistral API (free)
+
+4
+
+2 RPM · 500K TPM
+
+8 RPM · 2M TPM
+
+128K (Nemo) · 128K (Large)
+
+Yes
+
+Batch cron only · 2am
+
+AMD MI300X (vLLM)
+
+1
+
+Self-managed (no limit)
+
+n/a
+
+Up to 192K (model-dep)
+
+Yes (vLLM)
+
+Sprint · expires 30 days
+
+Modal AI (vLLM)
+
+4
+
+Self-managed (no limit)
+
+n/a
+
+Model-dependent
+
+Yes (vLLM)
+
+Free $30/mo GPU × 4 accts
+
+
+
+3.3 Credits, Pricing & Budget Calculation
+
+3.3.1 Snowflake Cortex — 800 credits (expires ~60 days)
+
+Model
+
+Credits / 1M tokens
+
+Tokens from 800 credits
+
+Best use in OpenClaw
+
+Recommended split
+
+mistral-7b
+
+0.12
+
+6.66 billion
+
+Simple tools · routing · classification
+
+400 credits
+
+llama3.1-8b
+
+0.19
+
+4.21 billion
+
+Short agent tasks · memory lookup
+
+100 credits
+
+snowflake-llama3.3-70b
+
+~1.21
+
+661 million
+
+Coding · reasoning · main agent loop
+
+200 credits
+
+mistral-large2
+
+~1.21
+
+661 million
+
+Complex instructions · 128K context
+
+80 credits
+
+claude-3-7-sonnet
+
+~6.0
+
+133 million
+
+Hard reasoning only · use sparingly
+
+18 credits
+
+claude-4-opus
+
+12.0
+
+66 million
+
+AVOID — burns credits 100× faster than mistral-7b
+
+0 credits
+
+
+
+3.3.2 Fireworks AI — $30 total (5 keys × $6)
+
+Llama 3.3 70B: ~$0.90 / 1M tokens → $30 buys ~33M tokens
+
+Qwen3-235B-A22B (MoE, 22B active): ~$0.22 / 1M tokens → $30 buys ~136M tokens
+
+DeepSeek R1: ~$0.55 input / $2.19 output → ~20M tokens reasoning
+
+Speed: 714 tok/s on fastest models · 140B tokens/day platform throughput
+
+Rate limit: 10 RPM without payment method · 6,000 RPM spike arrest with card (verified)
+
+Strategy: add payment method to each key → full burst capacity. Burn $6 slowly as Snowflake fallback.
+
+
+
+3.3.3 DigitalOcean Gradient AI — $200 GitHub Pack credit
+
+One API key accesses: OpenAI GPT-5.x · Claude Sonnet/Opus · Llama 4 · Mistral · DeepSeek · gpt-oss-120B
+
+Billing: DigitalOcean bills for open-source models at competitive rates. Commercial model usage (Claude, OpenAI) billed by provider separately if you BYOK.
+
+DO 2GB Droplet at $12/mo = 16 months. Remaining ~$176 → Gradient AI inference tokens.
+
+Tool calling: supported on all commercial OpenAI + Anthropic models on the platform.
+
+Claude Sonnet 4.6: 1M context window — largest in your entire stack.
+
+
+
+3.3.4 Modal AI — $30/month free × 4 accounts + $20 paid credits
+
+GPU Type
+
+Price / hour
+
+Free hours/mo (4 accts)
+
+Paid hours ($20)
+
+Best use
+
+T4 (16 GB)
+
+$0.59/hr
+
+~203h
+
+~33h
+
+Small model inference (7B–13B)
+
+A10G (24 GB)
+
+$1.10/hr
+
+~109h
+
+~18h
+
+Mid model inference (30B–70B)
+
+A100 (80 GB)
+
+$3.04/hr
+
+~39h
+
+~6h
+
+Large model inference (70B+)
+
+H100 (80 GB)
+
+$4.84/hr
+
+~24h
+
+~4h
+
+Benchmarking · fine-tuning sprints
+
+
+
+3.3.5 AMD Developer Cloud — $100 credit (expires 30 days)
+
+Hardware: MI300X · 192 GB HBM3 · AMD EPYC CPUs · ROCm pre-installed
+
+~$2/hr → ~50 hours total at continuous usage
+
+Models runnable: Qwen3-72B, Llama3.1-70B, Mistral-7B, CodeLlama-34B
+
+Purpose: benchmark which local model performs best in OpenClaw tool-calling loops
+
+Output: optimal model choice for permanent HF Space llm-worker deployment
+
+Strategy: use first 2 weeks intensively → benchmark → deploy winner to HF Space → AMD credits expire cleanly
+
+
+
+4. Cloudflare LLM Router Architecture
+
+
+
+A single Cloudflare Worker acts as the unified LLM endpoint for OpenClaw. It is OpenAI API-compatible, handles all key rotation, 429 recovery, and smart model selection. OpenClaw's openclaw.json points to one URL and never knows which provider served any given request.
+
+
+
+4.1 Priority Chain
+
+Priority
+
+Provider
+
+Trigger condition
+
+Fallback when
+
+0 (bypass)
+
+Codestral codestral.mistral.ai
+
+exec · write · bash tool detected in request body
+
+Always — no fallback, Codestral owns code
+
+1
+
+Snowflake Cortex
+
+Default for all non-code requests while credits remain
+
+429 or credits exhausted → park 65s
+
+2a
+
+Fireworks AI (round-robin 5 keys)
+
+Snowflake 429 or exhausted
+
+All 5 keys cooling → skip to 2b
+
+2b
+
+DigitalOcean Gradient
+
+Fireworks keys all cooling
+
+DO 429 → skip to 2c
+
+2c
+
+Lightning AI (round-robin 8 keys)
+
+DO cooling or $200 credit exhausted
+
+All 8 keys cooling → floor
+
+3 (floor)
+
+HF Space llm-worker (Qwen3-8B)
+
+All upstream cooling · always available
+
+Cold start only (30–60s if slept)
+
+
+
+4.2 Smart Model Selection Logic
+
+Router reads the request body and overrides the model field before forwarding. Rules in order:
+
+Context > 60K chars → mistral-large2 (widest context in Snowflake)
+
+Tools present OR code detected (regex: def |function |class |import ) → llama3.3-70b
+
+Context < 4K chars → mistral-7b (cheapest · 0.12 cr/M)
+
+Default → llama3.1-8b (mid tier · balanced)
+
+Emergency override: request header X-Force-Model bypasses routing for explicit model selection
+
+
+
+4.3 429 Cooldown Logic
+
+On 429 from any provider → write key to CF KV with TTL = 65s
+
+On next request → skip keys present in KV · try next in chain
+
+All providers cooling simultaneously → return structured error to OpenClaw with retry-after
+
+Router header X-Provider and X-Model-Used returned on every response for debug
+
+
+
+5. OpenClaw Agent Configuration
+
+
+
+5.1 openclaw.json — Production Config
+
+Key configuration decisions for the Azure VM deployment:
+
+
+
+Setting
+
+Value
+
+Reason
+
+tools.profile
+
+coding
+
+Reduces RAM footprint vs 'full' — critical on 1GB VM
+
+gateway.bind
+
+loopback
+
+CRITICAL — gateway never exposed to public internet directly
+
+gateway.auth.mode
+
+token
+
+Bearer token auth — rotate OPENCLAW_GATEWAY_TOKEN monthly
+
+exec.ask
+
+off
+
+Required for headless VM — no UI for approval popups
+
+exec.security
+
+full
+
+Full sandboxing — exec runs in restricted environment
+
+acp.maxConcurrentSessions
+
+2
+
+RAM budget — 2 sessions keeps usage under 600MB physical
+
+acp.runtime.ttlMinutes
+
+60
+
+Kill idle sessions to reclaim memory automatically
+
+agents.defaults.sandbox.mode
+
+non-main
+
+Sub-agents sandboxed — cannot escape to main session
+
+loopDetection.enabled
+
+true
+
+Prevent agent loops from burning tokens / crashing
+
+loopDetection.criticalThreshold
+
+10
+
+Circuit breaker at 10 repeated tool calls
+
+tools.deny (gateway)
+
+sessions_spawn · sessions_send · gateway · whatsapp_login
+
+Block dangerous self-modification tools
+
+byProvider.openrouter.deny
+
+exec · write
+
+Weaker models cannot execute or write files
+
+byProvider.groq.deny
+
+exec · write
+
+Same — free tier models restricted to read-only
+
+
+
+5.2 Tool Inventory
+
+Tool
+
+Provider
+
+Triggers
+
+Blocked for
+
+RAM impact
+
+exec
+
+VM shell
+
+Code execution · bash · scripts
+
+OpenRouter · Groq · weak models
+
+High — spawn subprocess
+
+write
+
+Filesystem
+
+File creation · MEMORY.md update · config edit
+
+OpenRouter · Groq
+
+Low
+
+read
+
+Filesystem
+
+File read · workspace navigation
+
+None
+
+Negligible
+
+browser
+
+Playwright (HF Space)
+
+Web browsing · scraping · screenshots
+
+All — offloaded to HF Space
+
+0 on VM
+
+github_api
+
+REST · PAT
+
+Codespace create/start/stop · PR open/close · deploy trigger
+
+Weak models only via router
+
+Negligible
+
+hf_deploy
+
+huggingface_hub
+
+Create Space · upload files · poll build status
+
+Only when instructed
+
+Negligible
+
+telegram_notify
+
+Bot API
+
+Send alert · poll getUpdates for commands
+
+None
+
+Negligible
+
+snowflake_search
+
+Cortex Search REST
+
+Semantic memory lookup — replaces Mem0
+
+None
+
+0 on VM (external)
+
+snowflake_write
+
+Snowflake tables
+
+Write memory facts · session summaries
+
+None
+
+0 on VM
+
+cf_router_health
+
+Workers REST
+
+Check router status · key pool health
+
+None
+
+Negligible
+
+
+
+5.3 SKILL.md Files (Agent Skills)
+
+Skill file
+
+Purpose
+
+Triggers
+
+coding.md
+
+Best practices for code generation · testing · linting with Codestral
+
+Any coding task
+
+memory.md
+
+How to read/write MEMORY.md · when to compress · Snowflake sync protocol
+
+Memory operations
+
+deploy.md
+
+Full HF Space creation flow · Codespace SSH sequence · PR protocol
+
+Self-improvement tasks
+
+router.md
+
+How to call Cloudflare router · model selection hints · debug headers
+
+LLM calls
+
+telegram.md
+
+Notification format templates · severity levels · two-way command format
+
+Alerts and notifications
+
+doctor.md
+
+How to interpret doctor Space validation reports · pass/fail criteria
+
+Post-deploy validation
+
+security.md
+
+SOUL.md protection · gateway exposure checks · token rotation schedule
+
+Security operations
+
+
+
+6. Memory Architecture
+
+
+
+Memory is split across four layers, each optimised for access speed and storage cost. Mem0+Chroma is deliberately removed from the VM to save 150MB RAM.
+
+
+
+Layer
+
+Service
+
+What is stored
+
+Free limit
+
+Access latency
+
+Hot context
+
+Upstash Redis (REST)
+
+Active session state · last 10 messages · tool call queue · in-progress task state
+
+256 MB · 10K req/day
+
+<5ms
+
+Long-term memory
+
+Neon Postgres (Azure East US)
+
+MEMORY.md facts · user preferences · coding patterns · past decisions
+
+512 MB · 5GB egress
+
+1–5ms (same region)
+
+Semantic search
+
+Snowflake Cortex Search
+
+Vector index of all memory entries · semantic similarity queries · replaces Mem0
+
+~0.05 cr/M embed tokens
+
+50–200ms
+
+Artifacts
+
+MongoDB Atlas M0 (Azure region)
+
+Generated files metadata · code outputs · task results · deploy history
+
+512 MB · 500 connections
+
+5–20ms
+
+Chat logs
+
+Azure Table Storage
+
+All session turns · token counts · timestamps · append-only log
+
+10 GB free
+
+<10ms
+
+Workspace backups
+
+Azure Blob Storage
+
+~/.openclaw/ tarballs · cron every 5 min · last 20 kept
+
+5 GB free
+
+n/a (write-only)
+
+Daily summaries
+
+Mistral API (batch cron)
+
+Session log → compressed MEMORY.md facts · runs at 2am · 2 calls per night
+
+4B tok/month
+
+30s (batch)
+
+
+
+6.1 Memory File Structure on VM
+
+File / Directory
+
+Purpose
+
+Sync destination
+
+Permissions
+
+~/.openclaw/workspace/SOUL.md
+
+Agent personality · goals · identity · style
+
+Read-only — never synced out
+
+chmod 444 — CRITICAL
+
+~/.openclaw/workspace/MEMORY.md
+
+Compressed long-term facts
+
+Neon Postgres after each session
+
+rw for agent
+
+~/.openclaw/workspace/USER.md
+
+User preferences · coding style · project context
+
+Neon Postgres
+
+rw for agent
+
+~/.openclaw/workspace/AGENTS.md
+
+Multi-agent coordination rules · subagent definitions
+
+Git repo (versioned)
+
+rw for agent
+
+~/.openclaw/workspace/HEARTBEAT.md
+
+Written every 30min · uptime record · last task
+
+Azure Table Storage
+
+rw for agent
+
+~/.openclaw/workspace/memory/YYYY-MM-DD.md
+
+Daily session logs
+
+Mistral batch compression at 2am
+
+rw for agent
+
+~/.openclaw/workspace/skills/
+
+SKILL.md files · agent competency modules
+
+Git repo (versioned)
+
+rw for agent
+
+~/.openclaw/workspace/tmp/
+
+Ephemeral · cleared on session start
+
+Never synced
+
+rw · auto-cleared
+
+
+
+7. HuggingFace Spaces Worker Pool
+
+
+
+Each HF Space gives 2 vCPU + 16 GB RAM + 50 GB disk for free — 16× the Azure VM's RAM. All compute-heavy tasks are offloaded here. OpenClaw never runs PDF parsing, TypeScript compilation, Playwright, or large model inference on the VM.
+
+
+
+Space
+
+Endpoints
+
+Libraries
+
+Purpose
+
+Cold start
+
+llm-worker
+
+POST /v1/chat/completions
+
+llama.cpp server · Qwen3-8B Q4 (~5.5GB)
+
+Primary free LLM floor · permanent
+
+60–120s (model load)
+
+pdf-worker
+
+POST /extract · /convert · /merge
+
+pdfplumber · pandoc · poppler
+
+PDF extraction · text → markdown · PDF merge
+
+30–60s
+
+embed-worker
+
+POST /embed · /rerank · /cluster
+
+sentence-transformers · FAISS
+
+Text embeddings · semantic rerank · doc clustering
+
+45–90s (model load)
+
+browser-worker
+
+POST /scrape · /capture · /fill
+
+Playwright · Chromium · BeautifulSoup
+
+Web scraping · screenshots · form filling
+
+60s (Chromium init)
+
+code-sandbox
+
+POST /execute · /lint · /test
+
+Node.js · Python · tsc · pytest · ESLint
+
+Safe code execution · TypeScript compile · testing
+
+30s
+
+media-worker
+
+POST /transcribe · /caption · /ocr
+
+Whisper · Tesseract · EasyOCR
+
+Audio transcription · image captioning · OCR
+
+90s (Whisper load)
+
+doctor-space
+
+POST /validate · POST /revert-trigger
+
+httpx · FastAPI · GitHub REST
+
+CI/CD validator for new Spaces · auto-merge or revert
+
+Always warm (pinned)
+
+
+
+7.1 HF Space Free Tier Limits
+
+vCPU: 2 full cores (not burstable — always available)
+
+RAM: 16 GB — no swap pressure, runs 70B Q4 models comfortably at 4-bit
+
+Disk: 50 GB ephemeral — wiped on restart, use external DB for persistence
+
+Sleep: after 48h idle — GitHub Actions pings /health every 20h to prevent sleep
+
+Ports: 7860, 80, 443 external. Internal Nginx on port 7860 multiplexes multiple services.
+
+Spaces per account: no documented cap — deploy dozens freely
+
+Docker build time: 2–10 minutes per Space — doctor Space polls HF API for RUNNING state
+
+
+
+8. Autonomous Self-Growing Loop
+
+
+
+This is the core capability: OpenClaw can identify gaps in its own capabilities, design new microservices, build and test them in a GitHub Codespace, deploy them as HF Spaces, validate them with the doctor Space, and register them as new tools — all without human involvement. Human input is only required for FATAL alerts via Telegram.
+
+
+
+Step
+
+What happens
+
+API/Tool used
+
+Fail path
+
+1. Gap detection
+
+Agent loop hits repeated failure type. Writes gap note to MEMORY.md after 3 failures.
+
+write tool · Snowflake write
+
+N/A — passive observation
+
+2. Design
+
+LLM brain writes: endpoint spec, Dockerfile, requirements.txt, test payloads. Saves to workspace/tmp/.
+
+write tool · Codestral for code
+
+Retry with different approach
+
+3. Wake Codespace
+
+GitHub REST API: POST /repos/{owner}/{repo}/codespaces or start existing. Poll until state=Available (max 90s).
+
+exec tool → GitHub API
+
+Timeout → retry later, log to MEMORY.md
+
+4. Build + test in Codespace
+
+SSH via gh cs ssh --command: install deps, run tests, build Docker image if needed. 8GB–32GB RAM, no crash risk.
+
+exec tool → gh CLI → Codespace SSH
+
+Test failure → close without deploying, write reason to MEMORY.md
+
+5. Deploy to HF Space
+
+huggingface_hub: create_repo() + upload_file() for app.py, Dockerfile, requirements.txt. HF builds automatically.
+
+exec tool in Codespace → HF API
+
+Build error → fetch logs, diagnose, retry or abort
+
+6. Stop Codespace
+
+GitHub REST: POST /user/codespaces/{name}/stop. Returns core-hours to monthly budget.
+
+exec tool → GitHub API
+
+Auto-stops after 30min idle anyway
+
+7. Doctor validates
+
+GitHub Actions triggers doctor Space. Polls HF for RUNNING, runs 7-test suite, posts result to PR.
+
+GH Actions → doctor Space → GitHub API
+
+FATAL → Telegram notification to user
+
+8a. Pass → auto-merge
+
+gh pr merge --squash. GH Actions deploys openclaw.json update. New tool live in <2min.
+
+GH Actions → SSH deploy
+
+Post-merge monitoring: doctor pings /health 10min
+
+8b. Fail → close + cleanup
+
+PR closed without merge. HF repo deleted. openclaw.json unchanged. Failure reason → MEMORY.md.
+
+GH Actions → HF API delete
+
+OpenClaw learns from failure pattern
+
+9. Register + use
+
+New Space URL + secret in openclaw.json. Next time same task type appears, OpenClaw routes to new tool.
+
+write tool · GH Actions deploy
+
+Health check on each use
+
+
+
+9. Doctor Space — CI/CD Validator
+
+
+
+A permanent, always-warm HF Space running a FastAPI validation service. It is the autonomous quality gate between OpenClaw building a new Space and that Space going live.
+
+
+
+9.1 Test Suite (runs in order, stops at first fatal)
+
+Test #
+
+Test name
+
+Pass criteria
+
+Fail action
+
+1
+
+HF build complete
+
+HF API runtime.stage == RUNNING within 15 minutes
+
+Build timeout → FATAL alert → Telegram
+
+2
+
+Health endpoint
+
+GET /health returns 200 with {"status":"ok"}
+
+Close PR · delete Space · log reason
+
+3
+
+Schema validation
+
+POST /process with minimal valid payload returns expected schema
+
+Close PR · delete Space · log reason
+
+4
+
+Error handling
+
+POST with invalid payload returns 4xx (not 500 crash)
+
+Close PR · delete Space · log reason
+
+5
+
+OOM safety
+
+POST with oversized payload (10MB) does not crash Space or return 500
+
+Close PR · delete Space · log reason
+
+6
+
+Concurrency
+
+3 simultaneous POST requests all complete successfully (no race condition)
+
+Close PR · delete Space · log reason
+
+7
+
+Latency
+
+p95 response time < 30 seconds (configurable per Space type)
+
+WARN in PR comment · auto-merge with caveat
+
+
+
+9.2 Post-Merge Monitoring
+
+After auto-merge, doctor pings new Space /health every 60s for 10 minutes
+
+If Space goes unhealthy post-deploy: doctor pushes revert commit to main → GH Actions redeploys previous openclaw.json
+
+A revert commit is just a regular git push — triggers the same deploy pipeline, no special tooling needed
+
+
+
+10. Telegram Control Panel
+
+
+
+One bot token + one chat_id covers all notification and control needs across the entire stack. Setup takes ~5 minutes.
+
+
+
+Source
+
+Notification type
+
+Severity
+
+Telegram flag
+
+Doctor Space
+
+New Space deployed successfully · auto-merged
+
+INFO
+
+disable_notification: true (silent)
+
+Doctor Space
+
+Space failed validation · PR closed · cleanup done
+
+INFO
+
+disable_notification: true
+
+Doctor Space
+
+FATAL — needs human · doctor itself is down
+
+URGENT
+
+Normal notification (phone buzz)
+
+Azure VM heartbeat
+
+OpenClaw gateway crash + auto-restart
+
+WARN
+
+Normal notification
+
+Azure VM cron
+
+Snowflake credits low (<100 remaining)
+
+WARN
+
+Normal notification
+
+Azure VM cron
+
+Daily midnight summary (sessions · tokens · Spaces built)
+
+INFO
+
+disable_notification: true
+
+Any component
+
+Tool call failed 3× in a row (loop detection)
+
+WARN
+
+Normal notification
+
+
+
+10.1 Two-Way Control Commands (reply in Telegram)
+
+Your reply
+
+OpenClaw action
+
+"approve"
+
+Merge the PR in question immediately · trigger deploy
+
+"close"
+
+Close PR · delete broken Space · log to MEMORY.md
+
+"revert"
+
+Push revert commit to main · redeploy previous version
+
+"status"
+
+OpenClaw replies with: credit balances · active sessions · Space health · git HEAD
+
+"pause"
+
+Set loopDetection.criticalThreshold to 0 — stops all autonomous builds until 'resume'
+
+"resume"
+
+Restore normal thresholds · continue autonomous operation
+
+
+
+11. Required Accounts & APIs — Master Checklist
+
+
+
+Service
+
+Account type
+
+What to generate
+
+Where to store
+
+Cost
+
+Azure
+
+Student (university email)
+
+VM + Storage Account + Resource Group
+
+Azure Portal
+
+$0 free / $100 credit
+
+GitHub
+
+Student (GitHub Education verified)
+
+PAT: codespace + repo + workflow + packages scopes
+
+Azure VM env · CF Secrets · GH Secrets
+
+$0 Student Pack
+
+HuggingFace
+
+Standard account
+
+HF_TOKEN (read+write+manage repos)
+
+All Space Secrets · Azure VM env
+
+$0
+
+Cloudflare
+
+Free account
+
+Workers + KV namespace + API token
+
+wrangler secrets
+
+$0
+
+Snowflake
+
+Hackathon account (800 credits)
+
+Programmatic Access Token (PAT)
+
+CF Worker Secret · Azure VM env
+
+$0 credits
+
+Lightning AI × 8
+
+Personal accounts (8 friends)
+
+API key per account
+
+CF Worker Secrets KEY_1…KEY_8
+
+$0
+
+Fireworks AI × 5
+
+Accounts with payment method added
+
+API key per account + payment method for 6K RPM
+
+CF Worker Secrets FW_1…FW_5
+
+$6 × 5 = $30
+
+DigitalOcean
+
+GitHub Student Pack verified
+
+API key (Gradient model access key) + Droplet
+
+CF Worker Secret · VM env
+
+$200 GitHub credit
+
+Mistral API × 4
+
+Personal accounts
+
+API key per account
+
+Azure VM env MISTRAL_KEY_1…4
+
+$0 free tier
+
+Codestral × 3
+
+Personal accounts (Mistral)
+
+API key at codestral.mistral.ai (separate from Mistral)
+
+CF Worker Secrets CODESTRAL_1…3
+
+$0 personal key
+
+Modal AI × 4
+
+Personal accounts
+
+API token per account + payment method (for card-based limit)
+
+Modal env per account
+
+$20 paid + $120/mo free
+
+AMD Developer Cloud
+
+AMD Developer Program
+
+$100 credit · MI300X SSH access
+
+AMD portal · local SSH key
+
+$100 credit
+
+Telegram
+
+Personal account
+
+BotFather: BOT_TOKEN · personal: CHAT_ID
+
+All Spaces secrets · Azure VM env
+
+$0
+
+Neon Postgres
+
+Free account (Azure East US region)
+
+Connection string
+
+Azure VM env · doctor Space secret
+
+$0 (512MB free)
+
+MongoDB Atlas
+
+Free account (Azure region)
+
+Connection string + $200 MongoDB credit (GitHub Pack)
+
+Azure VM env
+
+$0 M0 tier
+
+Upstash Redis
+
+Free account
+
+REST URL + token
+
+Azure VM env
+
+$0 (256MB free)
+
+
+
+12. Monthly Cost Calculation
+
+
+
+
+
+Phase
+
+Month 1
+
+Month 2
+
+Month 3–12
+
+Month 13+ (after student yr)
+
+Azure VM (B2ats_v2)
+
+$0 (free tier)
+
+$0 (free tier)
+
+$0 (free tier)
+
+~$8.54/mo or keep DO Droplet
+
+DO Droplet 2GB
+
+$0 (from $200 DO credit)
+
+$0 (from $200 DO credit)
+
+$0 (from $200 DO credit)
+
+$12/mo after credit ~mo 17
+
+Snowflake Cortex
+
+$0 (800 credits, burn first)
+
+$0 (credits may run out)
+
+$0 (credits gone · free floor active)
+
+$0
+
+Fireworks AI
+
+$0 (from $6×5=$30 credit)
+
+$0 (from credit)
+
+$0 (credit likely spent)
+
+$0 (Lightning + HF fallback)
+
+Lightning AI × 8
+
+$0 (free permanent)
+
+$0
+
+$0
+
+$0
+
+HF Spaces (all)
+
+$0 (free permanent)
+
+$0
+
+$0
+
+$0
+
+Mistral API × 4
+
+$0 (free permanent)
+
+$0
+
+$0
+
+$0
+
+Codestral × 3
+
+$0 (personal key)
+
+$0
+
+$0
+
+$0
+
+Modal AI × 4
+
+$0 ($120/mo free GPU covers usage)
+
+$0
+
+$0
+
+$0 if usage within free tier
+
+AMD MI300X
+
+$0 ($100 credit · use in 30d)
+
+EXPIRED
+
+N/A
+
+N/A
+
+Cloudflare Workers
+
+$0 (100K req/day free)
+
+$0
+
+$0
+
+$0
+
+Databases (all)
+
+$0 (all free tiers)
+
+$0
+
+$0
+
+$0
+
+Telegram Bot
+
+$0
+
+$0
+
+$0
+
+$0
+
+TOTAL
+
+$0
+
+$0
+
+$0
+
+$0–$12
+
+
+
+After all credits expire (~6–12 months), the permanent free floor (Lightning AI + HF Spaces + Mistral batch + Codestral + Modal $120/mo free GPU) sustains full agent operation indefinitely at $0/month.
+
+
+
+13. Roadmap to Full Autonomy
+
+
+
+
+
+Phase
+
+Duration
+
+Milestone
+
+Key actions
+
+0 — Foundation
+
+Week 1–2
+
+All infrastructure running
+
+Azure VM + Nginx + OpenClaw + systemd · CF Worker with all keys · Telegram bot · all DB schemas created
+
+1 — AMD Sprint
+
+Week 1–4 (parallel)
+
+Best local model identified
+
+Run AMD MI300X · benchmark Qwen3-72B vs Llama3.1-70B vs Mistral-7B in OpenClaw tool loops · deploy winner to HF Space llm-worker
+
+2 — Memory
+
+Week 2–3
+
+Memory layer live
+
+Snowflake Cortex Search index built from MEMORY.md · Neon schema created · Redis connected · nightly Mistral cron running
+
+3 — Workers
+
+Week 3–4
+
+All 6 core Spaces deployed
+
+pdf-worker · embed-worker · browser-worker · code-sandbox · media-worker · doctor-space · all validated by doctor
+
+4 — Self-Build Loop
+
+Week 4–6
+
+First autonomous Space deployed
+
+OpenClaw identifies gap → designs Space → SSH Codespace → build → HF deploy → doctor validates → auto-merge → Telegram INFO
+
+5 — Optimization
+
+Month 2–3
+
+Snowflake credits burned intelligently
+
+Smart model routing fully tuned · credit dashboard in Snowflake · alert when <100 credits · auto-shift to Fireworks
+
+6 — Full Autonomy
+
+Month 3+
+
+Fully self-sustaining
+
+No human input needed for routine operation · OpenClaw builds 1–3 new Spaces/week · doctor handles all quality gates · Telegram for fatals only
+
+
+
+14. Safety & Security Configuration
+
+
+
+#
+
+Control
+
+Implementation
+
+Why critical
+
+1
+
+SOUL.md immutable
+
+chmod 444 on VM + Git-tracked (read-only copy)
+
+Prevents prompt injection from rewriting agent identity
+
+2
+
+Gateway loopback only
+
+bind: loopback in openclaw.json + Nginx reverse proxy
+
+Gateway never exposed directly to internet
+
+3
+
+Loop detection
+
+Thresholds: warn=5 · critical=10 · global breaker=15
+
+Stops infinite tool loops from burning tokens
+
+4
+
+Provider-level tool deny
+
+byProvider: openrouter/groq → deny exec+write
+
+Weaker free models cannot execute arbitrary code
+
+5
+
+SSH key only on VMs
+
+PasswordAuthentication no in sshd_config · GH key auth
+
+Eliminates brute-force attack surface
+
+6
+
+Firewall NSG + ufw
+
+Inbound: 22 (SSH) · 80 (redirect) · 443 (HTTPS) only
+
+All other ports blocked at Azure Network Security Group
+
+7
+
+Gateway token rotation
+
+OPENCLAW_GATEWAY_TOKEN rotated monthly via GH Actions secret update
+
+Limits blast radius of leaked token
+
+8
+
+Sandbox sub-agents
+
+agents.defaults.sandbox.mode: non-main
+
+Sub-agents cannot affect main session state
+
+9
+
+Telegram command validation
+
+chat_id match required before any action taken
+
+Prevents anyone else controlling the bot
+
+10
+
+Self-build human gate (FATAL only)
+
+Telegram alert for fatals · auto-merge for validated builds
+
+Human oversight preserved for unknown failure modes
+
+11
+
+Codespace secret injection
+
+HF_TOKEN injected as Codespace secret via GitHub API before SSH
+
+API keys never hardcoded in code
+
+12
+
+Gateway port monitor
+
+ss -tlnp | grep 18789 → must show 127.0.0.1 only · cron check
+
+Alert if gateway accidentally exposed publicly
+
+
+
+15. Azure VM RAM Budget (B2ats_v2 — 1 GiB)
+
+
+
+
+
+Process
+
+RAM usage
+
+Notes
+
+OS + systemd + kernel
+
+~200 MB
+
+Ubuntu 22.04 LTS minimal install
+
+Azure monitoring agent
+
+~40 MB
+
+Required for Azure VM management
+
+Nginx (2 worker processes)
+
+~25 MB
+
+Reverse proxy + TLS termination
+
+OpenClaw gateway (Node.js)
+
+~300 MB
+
+Main process · peak during complex tool chains
+
+Mem0 + Chroma — REMOVED
+
+0 MB (was 150 MB)
+
+Replaced by Snowflake Cortex Search — saves 150 MB
+
+Total physical RAM used
+
+~565 MB
+
+Down from 730 MB with Mem0
+
+Free physical RAM
+
+~459 MB headroom
+
+Before hitting zram swap
+
+zram compressed swap
+
+~512 MB effective extra
+
+CPU-compressed in-memory swap (2:1 ratio)
+
+Disk swap overflow
+
+3 GB on OS disk
+
+Emergency overflow · swappiness=10 (avoid until necessary)
+
+Effective total memory
+
+~4.5 GB
+
+Physical + zram + disk swap
+
+
+
+Critical: never run npm install, tsc, PDF parsing, Playwright, or 3+ concurrent tool calls directly on the VM. All heavy tasks go to HF Spaces via HTTP. The VM is a router and coordinator, never a compute worker.
+
+
+
+16. Day-Zero Setup Sequence
+
+
+
+Complete in order. Each step depends on the previous.
+
+
+
+Order
+
+Action
+
+Time estimate
+
+Verification
+
+1
+
+Create Azure VM (B2ats_v2, Ubuntu 22.04) · configure NSG · SSH key auth · disable password auth
+
+20 min
+
+ssh user@vm-ip succeeds
+
+2
+
+Install: Node.js 20 LTS · npm · Python 3.11 · git · ufw · gh CLI · az CLI · zram-config
+
+15 min
+
+node -v · gh version
+
+3
+
+Configure swap: zram (512MB effective) + 3GB disk swap file · set swappiness=10
+
+5 min
+
+free -h shows swap
+
+4
+
+Install OpenClaw: npm install -g openclaw · openclaw gateway init · configure openclaw.json
+
+10 min
+
+openclaw gateway status
+
+5
+
+Deploy Cloudflare Worker: wrangler init · set all secrets (8 Lightning + 5 Fireworks + DO + Snowflake + 3 Codestral + router-secret) · wrangler deploy
+
+30 min
+
+curl your-router.workers.dev/v1/models
+
+6
+
+Create Telegram bot via @BotFather · get chat_id · store BOT_TOKEN + CHAT_ID in VM env + all Space secrets
+
+10 min
+
+bot sends 'hello' to your phone
+
+7
+
+Create all DB accounts: Neon (Azure EastUS region) · MongoDB Atlas (Azure) · Upstash Redis · Azure Table+Blob Storage
+
+30 min
+
+connection test from VM for each
+
+8
+
+Create Snowflake tables + Cortex Search index from MEMORY.md · test query from VM Python
+
+20 min
+
+search returns results
+
+9
+
+Deploy doctor-space to HF (most important — validates everything else) · pin with GH Actions ping
+
+30 min
+
+POST /health returns 200
+
+10
+
+Deploy remaining HF Spaces in order: llm-worker → pdf-worker → embed-worker → browser-worker → code-sandbox → media-worker
+
+60 min (builds parallel)
+
+doctor validates each one
+
+11
+
+Configure systemd openclaw.service · enable + start · test auto-restart
+
+10 min
+
+systemctl status openclaw = active
+
+12
+
+gh auth login on VM · test gh cs ssh with a test Codespace · verify SSH works
+
+10 min
+
+gh cs ssh -c test --command 'echo hello'
+
+13
+
+AMD MI300X: activate $100 credit · SSH in · start vLLM with Qwen3-72B · run OpenClaw benchmark suite
+
+60 min
+
+Telegram: benchmark results received
+
+14
+
+First full end-to-end test: OpenClaw task → Codestral code → HF worker → Snowflake memory write → Telegram notification
+
+30 min
+
+All tiers exercised successfully
+
+
+
+
+
+
+Appendix: Verified Sources
+
+
+
+Fireworks AI rate limits: docs.fireworks.ai/guides/quotas_usage/rate-limits — 6,000 RPM spike arrest verified, 10 RPM without payment method
+
+Snowflake Cortex pricing: docs.snowflake.com/en/user-guide/snowflake-cortex/aisql — credits per million tokens table
+
+Snowflake Cortex REST API: docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-rest-api — OpenAI Chat Completions compatible confirmed
+
+Modal pricing: modal.com/pricing — $30/month free compute confirmed per account
+
+DigitalOcean Gradient AI: docs.digitalocean.com/products/gradient-ai-platform — OpenAI/Anthropic/Meta/Mistral unified API confirmed
+
+DigitalOcean Gradient pricing: docs.digitalocean.com/products/gradient-ai-platform/details/pricing — Claude Sonnet 4.6 1M context confirmed
+
+GitHub Codespaces API: docs.github.com/rest/codespaces — create/start/stop/poll endpoints verified
+
+GitHub Codespaces SSH: cli.github.com/manual/gh_cs_ssh — --command flag confirmed for non-interactive use
+
+HuggingFace Hub API: huggingface.co/docs/hub/api — Space create/upload/delete/runtime poll confirmed
+
+Mistral free tier: console.mistral.ai — 2 RPM · 500K TPM · 1B tokens/month verified
+
+Azure B2ats_v2: learn.microsoft.com/en-us/azure/virtual-machines/sizes/general-purpose/basv2-series — no local temp disk confirmed
+
+Page   ·  March 2026  ·  $0/month sustained cost

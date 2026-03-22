@@ -1,0 +1,11 @@
+[Unit]
+Description=OpenClaw KEEPER Daily Compression Timer
+Documentation=https://www.freedesktop.org/software/systemd/man/systemd.timer.html
+
+[Timer]
+OnCalendar=02:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,2314 @@
+OpenClaw — 8-Part Project Decomposition  ·  Hard boundaries · ENV VAR contracts · Repos to fork · Docs per part
+
+OpenClaw
+
+Project Decomposition — 8 Independently Buildable Parts
+
+Hard boundaries · Minimal status contracts · Existing repos to fork · Docs and references per part
+
+March 2026  ·  Build each part alone  ·  Integrate via ENV VAR contracts
+
+
+
+
+
+How to Use This Document
+
+
+
+Each part is a completely self-contained build task. You can start any part independently. Parts communicate only through clearly defined ENV VAR contracts — a small set of variables that one part produces and the next part consumes. If you build Part 1 today and Part 4 tomorrow, they slot together because the contract is clear.
+
+
+
+Part
+
+Name
+
+Primary IDE / Tool
+
+Estimated effort
+
+Depends on
+
+1
+
+CF LLM Router
+
+Wrangler CLI · any editor
+
+2–4 hours
+
+Nothing — build first
+
+2
+
+Azure VM + Gateway
+
+SSH · Claude Code / Cursor
+
+3–5 hours
+
+Part 1 (ROUTER_URL)
+
+3
+
+Agent Workspaces
+
+Any editor · Claude Code
+
+3–5 hours
+
+Part 2 (VM running)
+
+4
+
+HF Worker Spaces
+
+Qwen Coder / Claude Code · Docker
+
+6–10 hours
+
+Part 1 (ROUTER_URL)
+
+5
+
+Memory Stack
+
+Any editor · SQL client
+
+3–5 hours
+
+Part 2 (VM IP)
+
+6
+
+Doctor Space + CI/CD
+
+GitHub Actions YAML editor
+
+4–6 hours
+
+Parts 2, 4, 7
+
+7
+
+Telegram Control
+
+Any editor
+
+1–2 hours
+
+Part 2 (VM running)
+
+8
+
+Builder Self-Grow Loop
+
+Claude Code · Antigravity
+
+5–8 hours
+
+Parts 2,3,4,5,6,7 all live
+
+
+
+Integration Map — What Talks to What
+
+Part produces
+
+Consumed by
+
+Part 1 → ROUTER_URL, ROUTER_SECRET
+
+Parts 2, 3, 4 (all agents and workers call the router)
+
+Part 2 → VM_IP, GATEWAY_URL, GATEWAY_TOKEN
+
+Parts 3, 5, 6, 7, 8
+
+Part 3 → agent IDs + workspace paths
+
+Part 2 (written into openclaw.json on same VM)
+
+Part 4 → Space URLs + WORKER_SECRET per Space
+
+Parts 2, 3 (openclaw.json tools), Part 6 (doctor validates)
+
+Part 5 → DB connection strings (6 vars)
+
+Parts 2, 3 (agent env), Part 8 (KEEPER cron)
+
+Part 6 → GH_REPO_URL, DOCTOR_SPACE_URL
+
+Part 8 (Builder triggers PRs here)
+
+Part 7 → BOT_TOKEN, CHAT_ID
+
+Parts 2, 4, 6, 8 (any component notifies via Telegram)
+
+Part 8 → new Space URLs (dynamic)
+
+Part 2 (BUILDER updates openclaw.json), Part 4 (new Spaces join worker pool)
+
+
+
+
+
+
+PART 1 — Cloudflare LLM Router
+
+Single OpenAI-compatible endpoint · key rotation · 429 recovery · smart model selection · 100K req/day free
+
+
+
+Boundaries — what this part owns
+
+✅  THIS PART DOES
+
+🚫  THIS PART DOES NOT
+
+One Cloudflare Worker at workers.dev
+
+Does NOT store any conversation history
+
+Round-robin across all 30+ keys
+
+Does NOT know about agents or workspaces
+
+429 cooldown via CF KV (65s TTL)
+
+Does NOT handle Telegram or GitHub
+
+Smart model routing (code→Codestral, large ctx→mistral-large2)
+
+Does NOT manage HF Space health
+
+Provider tier chain (Snowflake→Fireworks→DO→Lightning→HF)
+
+Does NOT touch any database
+
+Auth via ROUTER_SECRET Bearer token
+
+Does NOT run any LLM inference itself
+
+X-Provider and X-Model-Used debug headers
+
+
+
+Streaming passthrough (resp.body piped directly)
+
+
+
+
+
+Status Contract — variables this part produces
+
+ENV VAR / CONTRACT
+
+What it is
+
+ROUTER_URL
+
+https://your-router.your-subdomain.workers.dev/v1
+
+ROUTER_SECRET
+
+Bearer token for authenticating all calls to the router
+
+CODESTRAL_BYPASS_URL
+
+https://codestral.mistral.ai/v1 (Codestral bypasses CF router entirely)
+
+
+
+Existing Repos to Fork
+
+Repo / Resource
+
+What to take from it
+
+Adapt / skip
+
+blue-pen5805/llm-proxy-on-cloudflare-workers
+
+https://github.com/blue-pen5805/llm-proxy-on-cloudflare-workers
+
+🌟 BEST MATCH — OpenAI compat, global round-robin via Durable Objects, multi-provider pass-through, Cloudflare AI Gateway integration. Fork this as your base.
+
+Remove Durable Objects if free plan (use KV instead) · Add Snowflake Cortex as custom provider · Add Codestral bypass rule for exec/write tools · Add X-Force-Model header override
+
+zxcloli666/AI-Worker-Proxy
+
+https://github.com/zxcloli666/AI-Worker-Proxy
+
+Simpler CF Worker — failover, key rotation, GH Variables for config. Good reference for 429 handling pattern.
+
+Use only for 429 cooldown logic reference · Too simple to replace the main fork
+
+Mirrowel/LLM-API-Key-Proxy
+
+https://github.com/Mirrowel/LLM-API-Key-Proxy
+
+FastAPI-based (not CF) — has Antigravity + Gemini CLI support, balanced/sequential rotation modes. Useful if you want a Docker VM router instead of CF.
+
+Only use if CF Worker approach hits limits · Has Antigravity provider built-in (huge bonus)
+
+cheahjs/free-llm-api-resources
+
+https://github.com/cheahjs/free-llm-api-resources
+
+Maintained list of all free LLM API resources with rate limits. Use to verify Lightning AI limits and find additional free providers.
+
+Reference only — not code to fork
+
+
+
+Key Implementation Rules
+
+NEVER store keys in code — all provider keys as CF Worker Secrets via wrangler secret put
+
+Codestral bypass: if request body contains tool names exec, write, bash, OR body.prompt + body.suffix → route to CODESTRAL_BYPASS_URL, skip CF router entirely
+
+KV cooldown TTL exactly 65s — not 60s (allows one full minute window to clear + 5s buffer)
+
+Pipe resp.body directly — never buffer the full response body. This is what makes streaming work.
+
+Return X-Provider header on every response — lets you debug which tier served the request without logs
+
+Preferred language: TypeScript · Preferred bundler: esbuild (built into Wrangler)
+
+
+
+Docs and References
+
+Reference
+
+URL
+
+Why needed
+
+Cloudflare Workers KV
+
+https://developers.cloudflare.com/kv/
+
+Cooldown TTL storage — use this, NOT Durable Objects on free plan
+
+Wrangler Secrets
+
+https://developers.cloudflare.com/workers/configuration/secrets/
+
+How to store all API keys as secrets
+
+CF Workers Limits
+
+https://developers.cloudflare.com/workers/platform/limits/
+
+100K req/day free, 10ms CPU per request — important constraints
+
+Snowflake REST API
+
+https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-rest-api
+
+OpenAI-compat endpoint format for Snowflake Cortex
+
+Fireworks API docs
+
+https://docs.fireworks.ai/guides/querying-text-models
+
+Model names, rate limit headers, streaming format
+
+DO Gradient AI
+
+https://docs.digitalocean.com/products/gradient-ai-platform/
+
+Model names + endpoint format for DO Gradient
+
+
+
+
+
+
+PART 2 — Azure VM + OpenClaw Gateway
+
+Ubuntu 24.04 · B2ats_v2 · Nginx · systemd · openclaw.json base config · zram swap · firewall
+
+
+
+Boundaries — what this part owns
+
+✅  THIS PART DOES
+
+🚫  THIS PART DOES NOT
+
+Azure B2ats_v2 VM provisioned and hardened
+
+Does NOT configure any agents (Part 3)
+
+Ubuntu 24.04 LTS minimal install
+
+Does NOT deploy any HF Spaces (Part 4)
+
+Nginx reverse proxy with TLS (Certbot + Namecheap domain)
+
+Does NOT set up any databases (Part 5)
+
+systemd service for OpenClaw gateway (auto-restart)
+
+Does NOT configure GitHub Actions (Part 6)
+
+zram (512MB) + disk swap (3GB) configured
+
+Does NOT configure Telegram (Part 7)
+
+UFW firewall: only 22/80/443 inbound
+
+Does NOT install any SOUL.md or workspace files
+
+OpenClaw installed (npm install -g openclaw)
+
+Does NOT configure any LLM providers beyond base openclaw.json
+
+Base openclaw.json: gateway bind, auth, loop detection, exec settings
+
+
+
+SSH key auth only (PasswordAuthentication no)
+
+
+
+gh CLI installed and authenticated
+
+
+
+
+
+Status Contract
+
+ENV VAR / CONTRACT
+
+What it is
+
+VM_IP
+
+Public IP of the Azure VM
+
+VM_USER
+
+SSH username (e.g. azureuser)
+
+GATEWAY_URL
+
+https://yourdomain.me (via Nginx + Certbot)
+
+GATEWAY_TOKEN
+
+OPENCLAW_GATEWAY_TOKEN — Bearer token for Gateway auth
+
+VM_SSH_KEY
+
+Path to SSH private key for GitHub Actions deploy step
+
+
+
+Existing Repos / Resources to Use
+
+Repo / Resource
+
+What to take from it
+
+Adapt / skip
+
+openclaw/openclaw (official)
+
+https://github.com/openclaw/openclaw
+
+Official OpenClaw repo. Read AGENTS.md for contribution/config rules. Use for openclaw.json reference.
+
+Follow install guide exactly · Don't modify core, only openclaw.json
+
+HuggingClaw (democra-ai)
+
+https://huggingface.co/spaces/democra-ai/HuggingClaw
+
+Reference for how openclaw.json is structured for server deployments. Useful for gateway bind settings.
+
+Reference only — don't use HuggingClaw itself, use native Azure systemd
+
+Azure Student Free Services
+
+https://azure.microsoft.com/en-us/free/students/
+
+Verify B2ats_v2 is on free tier list before provisioning. Check exact 750h/mo limit.
+
+Reference only
+
+
+
+Key Implementation Rules
+
+VM size: Standard_B2ats_v2 ONLY — explicitly free tier eligible. Do not accidentally pick B2ms.
+
+Disk: Standard HDD 64GB — NOT Premium SSD (Premium SSD costs money even on free tier)
+
+No temp disk on B2ats_v2 — swap must go on the OS disk as a swapfile. Do not expect /mnt/resource to exist.
+
+Nginx config: proxy_pass to 127.0.0.1:18789 only — never 0.0.0.0. Gateway stays loopback.
+
+openclaw.json gateway.bind must be 'loopback' — verify with: ss -tlnp | grep 18789 → must show 127.0.0.1 only
+
+systemd RestartSec=10 — not lower. If gateway crashes in a loop, 10s delay prevents runaway restarts.
+
+After install: chmod 444 ~/.openclaw/workspace/SOUL.md — immutable from this point
+
+ROUTER_URL from Part 1 goes into openclaw.json as the model.baseURL — this is the ONLY LLM endpoint the VM knows about
+
+
+
+Docs and References
+
+Reference
+
+URL
+
+Why needed
+
+OpenClaw install guide
+
+https://docs.openclaw.ai/
+
+Full install + gateway setup + openclaw.json reference
+
+OpenClaw multi-agent docs
+
+https://docs.openclaw.ai/concepts/multi-agent
+
+Agent routing, workspace isolation, binding syntax
+
+Azure B2ats_v2 specs
+
+https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/general-purpose/basv2-series
+
+No temp disk confirmed · CPU credit model
+
+Nginx TLS config
+
+https://nginx.org/en/docs/http/configuring_https_servers.html
+
+SSL termination config for reverse proxy
+
+Certbot + Namecheap
+
+https://certbot.eff.org/instructions
+
+Free TLS cert for your .me domain
+
+systemd service file
+
+https://www.freedesktop.org/software/systemd/man/systemd.service.html
+
+Restart policy, EnvironmentFile syntax
+
+
+
+
+
+
+PART 3 — Agent Workspaces (5 Agents)
+
+SOUL.md · AGENTS.md · IDENTITY.md · HEARTBEAT.md · USER.md · skills/ · openclaw.json agent entries
+
+
+
+Boundaries — what this part owns
+
+✅  THIS PART DOES
+
+🚫  THIS PART DOES NOT
+
+5 agent workspace directories created on the VM
+
+Does NOT set up the Gateway (Part 2)
+
+SOUL.md for each agent (identity + hard limits)
+
+Does NOT configure any DB connections (Part 5)
+
+AGENTS.md for NEXUS and BUILDER (routing rules)
+
+Does NOT set up Telegram (Part 7)
+
+IDENTITY.md for all 5 agents
+
+Does NOT create HF Spaces (Part 4)
+
+HEARTBEAT.md for KEEPER and GUARD
+
+Does NOT configure the CF Router (Part 1)
+
+15 SKILL.md files across all agents
+
+SOUL.md must be chmod 444 AFTER writing — never edit again
+
+openclaw.json agents.list entries for all 5
+
+Does NOT spawn sub-agents automatically — they're spawned at runtime
+
+Tool deny/allow lists per agent in openclaw.json
+
+
+
+Model bindings per agent in openclaw.json
+
+
+
+
+
+Status Contract
+
+ENV VAR / CONTRACT
+
+What it is
+
+NEXUS_AGENT_ID
+
+'nexus' — used in openclaw.json bindings
+
+CODER_AGENT_ID
+
+'coder' — used in openclaw.json bindings
+
+RESEARCHER_AGENT_ID
+
+'researcher' — used in openclaw.json bindings
+
+KEEPER_AGENT_ID
+
+'keeper' — used in openclaw.json bindings
+
+BUILDER_AGENT_ID
+
+'builder' — used in openclaw.json bindings
+
+NEXUS_WORKSPACE
+
+~/.openclaw/workspace-nexus
+
+CODER_WORKSPACE
+
+~/.openclaw/workspace-coder
+
+
+
+Existing Repos to Use as Templates
+
+Repo / Resource
+
+What to take from it
+
+Adapt / skip
+
+🌟 mergisi/awesome-openclaw-agents
+
+https://github.com/mergisi/awesome-openclaw-agents
+
+177 production SOUL.md templates across 19 categories. Has coder, researcher, planner, security agents. Use as copy-paste base.
+
+Take: agents/productivity/orion (orchestrator base for NEXUS) · agents/engineering/coder (CODER base) · Adapt all role descriptions to match our specific tool allow/deny lists
+
+🌟 shenhao-stu/openclaw-agents
+
+https://github.com/shenhao-stu/openclaw-agents
+
+9-agent research team with planner+coder+surveyor+critic. Shows real AGENTS.md routing matrix and agents.yaml manifest. Perfect reference for NEXUS AGENTS.md.
+
+Take: agents.yaml format for our agents.list · planner SOUL.md as NEXUS base · coder soul.md as CODER base · Adapt to our 5-agent team
+
+raulvidis/openclaw-multi-agent-kit
+
+https://github.com/raulvidis/openclaw-multi-agent-kit
+
+Production 10-agent Telegram supergroup setup. Has openclaw.json bindings snippets, INSTRUCTIONS.md for AI-readable setup, multi-bot vs topic routing explained.
+
+Take: openclaw.json binding snippets · INSTRUCTIONS.md pattern (great for letting Claude Code set itself up) · Adapt bindings to our 5 agents
+
+will-assistant/openclaw-agents
+
+https://github.com/will-assistant/openclaw-agents
+
+Install script pattern (./install.sh agentname) that copies SOUL.md + IDENTITY.md + AGENTS.md. Good automation template for deploying all 5 workspaces.
+
+Take: install.sh pattern · Extend to install all 5 agents at once with correct permissions
+
+
+
+Per-Agent SOUL.md Summary (what to write)
+
+Agent
+
+Core identity line
+
+Hard rules in SOUL.md
+
+Model hint line
+
+NEXUS
+
+Orchestrator. Planner. Never executes directly.
+
+NEVER run exec or write · ALWAYS delegate code to CODER · ALWAYS delegate research to RESEARCHER · spawn sub-agents for isolated tasks
+
+Prefers: claude-sonnet-4-6 via DO Gradient. Fallback: llama3.3-70b.
+
+CODER
+
+Expert software engineer. Code is your only domain.
+
+Always test before finalising · Use FIM for cursor insertions · NEVER touch memory databases · Codestral is your primary model
+
+Prefers: codestral-latest via codestral.mistral.ai. Personal key, no rate limit.
+
+RESEARCHER
+
+Information retrieval specialist. Read-only agent.
+
+NEVER write files · NEVER exec · Always cite sources · Flag uncertainty explicitly · Use browser-worker and embed-worker HF Spaces
+
+Prefers: qwen3-235b-a22b via Fireworks. Fallback: Lightning llama3.3-70b.
+
+KEEPER
+
+Memory architect. Database custodian. Runs on schedule.
+
+Only writes to memory databases · NEVER exec · NEVER browser · Runs 2am cron for compression · Uses cheapest model (mistral-7b)
+
+Prefers: mistral-7b via Snowflake (real-time). Mistral API free tier (batch 2am).
+
+BUILDER
+
+Self-improvement engine. Builds new HF Space microservices.
+
+Only SSH to Codespace, never exec directly on VM · Always open PR, never push to main directly · Always notify Telegram after build
+
+Prefers: llama3.3-70b via Snowflake. Fallback: Fireworks Llama4.
+
+
+
+Docs and References
+
+Reference
+
+URL
+
+Why needed
+
+OpenClaw SOUL.md format
+
+https://docs.openclaw.ai/concepts/soul
+
+Official SOUL.md structure + required sections
+
+OpenClaw multi-agent config
+
+https://docs.openclaw.ai/concepts/multi-agent
+
+agents.list, workspace paths, agentDir isolation
+
+OpenClaw skills system
+
+https://docs.openclaw.ai/concepts/skills
+
+Per-agent vs shared skills, SKILL.md format
+
+openclaw.json reference
+
+https://docs.openclaw.ai/configuration
+
+Full config schema — tools, gateway, agents, acp sections
+
+OpenClaw tool deny lists
+
+https://docs.openclaw.ai/tools/security
+
+tools.byProvider, tools.deny at gateway level
+
+
+
+
+
+
+PART 4 — HuggingFace Worker Spaces (7 Spaces)
+
+llm-worker · pdf-worker · embed-worker · browser-worker · code-sandbox · media-worker · doctor-space
+
+
+
+Boundaries — what this part owns
+
+✅  THIS PART DOES
+
+🚫  THIS PART DOES NOT
+
+7 Docker-based HF Spaces each independently deployed
+
+Does NOT interact with any database directly
+
+Each Space: public HTTPS endpoint on port 7860
+
+Does NOT know about agents or openclaw.json
+
+WORKER_SECRET auth (X-Worker-Token header) on every Space
+
+Does NOT handle Telegram notifications
+
+GET /health endpoint on every Space (for doctor + keepalive)
+
+Does NOT call the CF Router
+
+Each Space has its own HF Secrets (WORKER_SECRET)
+
+Does NOT manage GitHub PRs (doctor-space calls GitHub API but that's Part 6)
+
+GitHub Container Registry for Docker image hosting
+
+Spaces are stateless — no persistent disk assumed
+
+GH Actions keepalive ping every 20h (prevents 48h sleep)
+
+Does NOT authenticate via Gateway token — uses its own WORKER_SECRET
+
+llm-worker uses llama.cpp server (NOT vLLM — CPU only on free Space)
+
+
+
+
+
+Status Contract
+
+ENV VAR / CONTRACT
+
+What it is
+
+LLM_WORKER_URL
+
+https://yourusername-llm-worker.hf.space
+
+PDF_WORKER_URL
+
+https://yourusername-pdf-worker.hf.space
+
+EMBED_WORKER_URL
+
+https://yourusername-embed-worker.hf.space
+
+BROWSER_WORKER_URL
+
+https://yourusername-browser-worker.hf.space
+
+CODE_SANDBOX_URL
+
+https://yourusername-code-sandbox.hf.space
+
+MEDIA_WORKER_URL
+
+https://yourusername-media-worker.hf.space
+
+DOCTOR_SPACE_URL
+
+https://yourusername-doctor-space.hf.space
+
+WORKER_SECRET
+
+Shared Bearer token for all 7 spaces (one secret, rotate monthly)
+
+
+
+Existing Repos / Starting Points per Space
+
+Repo / Resource
+
+What to take from it
+
+Adapt / skip
+
+🌟 llm-worker: ggml-org/llama.cpp
+
+https://github.com/ggml-org/llama.cpp
+
+llama-server binary has a built-in OpenAI-compatible HTTP server. Dockerfile: FROM ghcr.io/ggerganov/llama.cpp:server, then CMD llama-server --hf-repo bartowski/Qwen3-8B-GGUF --port 7860
+
+Use the official Docker image (no build needed) · --hf-repo auto-downloads Q4_K_M · Add X-Worker-Token auth wrapper via Nginx inside container
+
+llm-worker alt: abetlen/llama-cpp-python
+
+https://github.com/abetlen/llama-cpp-python
+
+Python wrapper with FastAPI server built-in. Easier to add custom auth middleware. python -m llama_cpp.server --model model.gguf --port 7860
+
+Use if you need custom middleware (auth, logging) · Slightly slower than native llama-server
+
+pdf-worker: jsvine/pdfplumber
+
+https://github.com/jvine/pdfplumber + pandoc
+
+pdfplumber for text/table extraction. Wrap in FastAPI. No existing HF Space template — build from scratch with FastAPI on HF blog post pattern.
+
+Install: pdfplumber pandoc poppler-utils · Endpoint: POST /extract {url, pages?} · POST /convert {url, format} · POST /merge [url1, url2]
+
+embed-worker: sentence-transformers
+
+https://github.com/UKPLab/sentence-transformers
+
+sentence-transformers + FAISS for similarity. Load model once at startup via FastAPI lifespan. Model: all-MiniLM-L6-v2 (80MB) fits easily.
+
+Use FastAPI lifespan to load model at startup, not per-request · FAISS for nearest-neighbor on rerank endpoint
+
+browser-worker: microsoft/playwright-python
+
+https://github.com/microsoft/playwright-python
+
+Playwright with Chromium. playwright install chromium --with-deps in Dockerfile. Memory: ~400MB for Chromium alone.
+
+Use --no-sandbox flag for Docker · Chromium init 60s cold start — implement retry in caller · Add screenshot compression
+
+code-sandbox: judge0/judge0
+
+https://github.com/judge0/judge0
+
+Production-ready code execution sandbox. Supports 60+ languages, Docker-based isolation. Self-host on HF Space.
+
+Overkill for our needs — use simpler subprocess approach with timeout and memory limits instead · Good reference for security patterns
+
+media-worker: openai/whisper
+
+https://github.com/openai/whisper + pytesseract
+
+whisper base model (~140MB) for transcription. pytesseract for OCR. Combined in one Space — saves on cold start time.
+
+Use whisper base not large (fits 16GB) · Add EasyOCR as fallback for pytesseract failures
+
+
+
+Dockerfile pattern (all Spaces)
+
+Section
+
+Rule
+
+Why
+
+Base image
+
+FROM python:3.11-slim
+
+Smallest base that has pip. Alpine breaks some C extensions.
+
+Port
+
+EXPOSE 7860
+
+HF Spaces require port 7860 externally. Internal services multiplexed via Nginx.
+
+Auth
+
+Nginx on 7860 checks X-Worker-Token header before proxying to app on 8000
+
+Never trust unauthenticated requests. WORKER_SECRET injected via HF Space Secrets.
+
+Health
+
+GET /health returns {"status":"ok","model":"name","uptime":N}
+
+Doctor space polls this. uptime field helps detect restarts.
+
+Model download
+
+Download model at build time (RUN huggingface-cli download ...) not at runtime
+
+Cold start 30s not 120s. Model baked into image layer.
+
+Secrets
+
+WORKER_SECRET via HF Space Secrets → ENV var
+
+Never hardcode. HF Secrets UI → Settings → Variables and Secrets.
+
+Logging
+
+Log all requests with timestamp+duration+status to stdout
+
+HF Space logs tab shows this. Useful for debugging.
+
+
+
+Docs and References
+
+Reference
+
+URL
+
+Why needed
+
+HF Spaces Docker guide
+
+https://huggingface.co/docs/hub/spaces-sdks-docker
+
+How to deploy Docker Spaces · port requirements · secrets
+
+HF Spaces runtime API
+
+https://huggingface.co/docs/hub/api#get-apiv4spacesspaceid
+
+Poll /runtime for RUNNING state in doctor + BUILDER
+
+llama.cpp server README
+
+https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+
+Full OpenAI-compat API docs for llama-server
+
+llama-cpp-python server
+
+https://llama-cpp-python.readthedocs.io/en/latest/server/
+
+FastAPI wrapper for llama.cpp — config file format
+
+FastAPI on HF Spaces
+
+https://huggingface.co/blog/HemanthSai7/deploy-applications-on-huggingface-spaces
+
+Dockerfile pattern for FastAPI on HF Spaces
+
+Playwright Docker
+
+https://playwright.dev/python/docs/docker
+
+Official Playwright Docker image + --no-sandbox flag
+
+GH Container Registry
+
+https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry
+
+Free Docker hosting for your Space images
+
+
+
+
+
+
+PART 5 — Memory Stack (6 Databases + KEEPER Cron)
+
+Upstash Redis · Neon Postgres · Snowflake Cortex Search · MongoDB Atlas · Azure Table · Azure Blob · 2am cron
+
+
+
+Boundaries — what this part owns
+
+✅  THIS PART DOES
+
+🚫  THIS PART DOES NOT
+
+6 external database accounts created and schema initialised
+
+Does NOT touch any agent SOUL.md or workspace
+
+Snowflake Cortex Search index built from initial MEMORY.md
+
+Does NOT deploy HF Spaces
+
+Neon Postgres schema: memory_facts, sessions, user_prefs tables
+
+Does NOT manage Telegram
+
+MongoDB Atlas: artifacts, deploy_history, task_results collections
+
+Does NOT configure the Gateway
+
+Azure Table Storage: session_logs table
+
+Schema changes require KEEPER agent update (no auto-migration)
+
+Upstash Redis: namespaced key structure documented
+
+Does NOT run any LLM inference
+
+KEEPER agent 2am cron script (systemd timer or crontab)
+
+KEEPER cron runs on VM — not inside OpenClaw gateway process
+
+Python helper library (mem_client.py) wrapping all 6 DBs
+
+
+
+Azure Blob Storage: backup container + backup.sh cron
+
+
+
+
+
+Status Contract
+
+ENV VAR / CONTRACT
+
+What it is
+
+REDIS_REST_URL
+
+Upstash Redis REST URL
+
+REDIS_REST_TOKEN
+
+Upstash Redis token
+
+NEON_DATABASE_URL
+
+postgresql://user:pass@ep-xxx.eastus2.azure.neon.tech/openclaw
+
+MONGODB_URI
+
+mongodb+srv://user:pass@cluster.mongodb.net/openclaw
+
+SF_ACCOUNT
+
+your-snowflake-account.eastus2.azure (must be Azure East US 2 region)
+
+SF_PAT
+
+Snowflake Programmatic Access Token
+
+AZURE_STORAGE_CONNECTION_STRING
+
+Connection string for Azure Storage Account (Table + Blob)
+
+
+
+Existing Tools / Libraries to Use
+
+Repo / Resource
+
+What to take from it
+
+Adapt / skip
+
+mem0ai/mem0
+
+https://github.com/mem0ai/mem0
+
+Reference for memory extraction prompt patterns and entity/fact deduplication logic. We don't run mem0 on the VM (moved to Cortex Search), but KEEPER's compression prompts are inspired by its approach.
+
+Do NOT install mem0 on VM (too heavy, 150MB). Use only as prompt pattern reference for KEEPER's MEMORY.md compression logic.
+
+Upstash Redis Python SDK
+
+https://github.com/upstash/upstash-redis-py
+
+REST-based Redis client (no persistent TCP connection — works on serverless). Use this, not redis-py.
+
+Install: pip install upstash-redis · from upstash_redis import Redis · REST not socket — survives VM cold starts
+
+Neon serverless driver
+
+https://github.com/neondatabase/serverless
+
+WebSocket-based Postgres driver. For Python: use psycopg2 with standard connection string.
+
+Python: pip install psycopg2-binary · JavaScript: npm install @neondatabase/serverless · Use standard pg connection string
+
+Snowflake Python connector
+
+https://github.com/snowflakedb/snowflake-connector-python
+
+Official Snowflake Python connector + Cortex REST API calls.
+
+pip install snowflake-connector-python snowflake-ml-python · PAT auth: authenticator='oauth', token=SF_PAT
+
+
+
+Schema — Neon Postgres (create once)
+
+Table
+
+Key columns
+
+Used by
+
+memory_facts
+
+id, content, category(fact|preference|code_pattern), agent_id, created_at, importance_score
+
+KEEPER write · NEXUS/agents read via Cortex Search
+
+session_history
+
+id, agent_id, session_id, role, content, tokens, created_at
+
+All agents write · KEEPER reads for compression
+
+user_preferences
+
+key, value, updated_at
+
+NEXUS/CODER read · KEEPER write
+
+deploy_history
+
+space_name, space_url, pr_number, status, created_at, validated_at
+
+BUILDER write · NEXUS read
+
+space_registry
+
+space_name, space_url, worker_secret_ref, health_last_ok, endpoints_json
+
+BUILDER write · All agents tool lookup
+
+
+
+KEEPER Cron — 2am daily (systemd timer)
+
+Time
+
+Task
+
+Model used
+
+API key
+
+02:00
+
+Load today's memory logs from all 5 agent workspaces
+
+—
+
+—
+
+02:05
+
+Send to Mistral API key 1: compress to facts (31s wait after)
+
+mistral-nemo-latest
+
+MISTRAL_KEY_1
+
+02:40
+
+Send to Mistral API key 2: dedup against existing MEMORY.md (31s wait)
+
+mistral-nemo-latest
+
+MISTRAL_KEY_2
+
+03:15
+
+Write compressed facts to Neon Postgres memory_facts table
+
+—
+
+NEON_DATABASE_URL
+
+03:20
+
+Rebuild Snowflake Cortex Search index (embed new facts)
+
+Snowflake Arctic Embed
+
+SF_PAT
+
+03:30
+
+Backup all workspaces to Azure Blob (tar.gz)
+
+—
+
+AZURE_STORAGE_CONNECTION_STRING
+
+03:35
+
+Send daily digest to Telegram (sessions count, tokens, Spaces built)
+
+—
+
+BOT_TOKEN + CHAT_ID
+
+
+
+Docs and References
+
+Reference
+
+URL
+
+Why needed
+
+Snowflake Cortex Search
+
+https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-search/cortex-search-overview
+
+Create + query semantic search service — the Mem0 replacement
+
+Snowflake PAT auth
+
+https://docs.snowflake.com/en/developer-guide/sql-api/authenticating
+
+PAT (Programmatic Access Token) setup — NOT username/password
+
+Neon Postgres quickstart
+
+https://neon.tech/docs/get-started-with-neon/signing-up
+
+Azure East US 2 region selection — critical for low latency from VM
+
+Upstash Redis REST API
+
+https://upstash.com/docs/redis/overall/restapi
+
+REST-based commands — no TCP socket needed
+
+Azure Table Storage Python
+
+https://learn.microsoft.com/en-us/azure/storage/tables/table-storage-quickstart-portal
+
+TableServiceClient setup + upsert_entity for session logs
+
+systemd timer (cron)
+
+https://www.freedesktop.org/software/systemd/man/systemd.timer.html
+
+OnCalendar=02:00 syntax for KEEPER nightly run
+
+
+
+
+
+
+PART 6 — Doctor Space + GitHub Actions CI/CD
+
+CI/CD validator · 7-test suite · auto-merge · revert trigger · keepalive pings · deploy-on-push
+
+
+
+Boundaries — what this part owns
+
+✅  THIS PART DOES
+
+🚫  THIS PART DOES NOT
+
+doctor-space HF Space (always-warm FastAPI app)
+
+Does NOT build the new Space (Part 8 / BUILDER)
+
+POST /validate endpoint: 7-test suite against any new Space URL
+
+Does NOT know about agent SOUL.md or workspaces
+
+POST /revert-trigger: pushes revert commit to main
+
+Does NOT manage database schemas (Part 5)
+
+GitHub Actions: on push to main → SSH to VM → restart openclaw
+
+Does NOT handle Telegram bot setup (Part 7, but it calls Telegram)
+
+GitHub Actions: on PR open → call doctor /validate → post verdict comment
+
+Does NOT configure openclaw.json (that's Part 2/3)
+
+GitHub Actions: on doctor pass → gh pr merge --squash → deploy
+
+Doctor Space runs 7 pre-defined tests only — not custom tests
+
+GitHub Actions: keepalive schedule (every 20h → ping all Space /health)
+
+
+
+GH Actions: deploy workflow (SSH to VM, git pull, systemctl restart openclaw)
+
+
+
+
+
+Status Contract
+
+ENV VAR / CONTRACT
+
+What it is
+
+DOCTOR_SPACE_URL
+
+https://yourusername-doctor-space.hf.space
+
+GH_REPO_URL
+
+https://github.com/yourusername/openclaw-hf-workers
+
+GH_DEPLOY_KEY
+
+SSH deploy key added to repo + VM authorized_keys
+
+GH_PAT
+
+GitHub PAT with: repo + codespace + workflow + packages scopes
+
+ACTIONS_KEEPALIVE_CRON
+
+Schedule expression: '0 */20 * * *' (every 20 hours)
+
+
+
+Doctor Space — 7 Test Suite
+
+Test
+
+Pass criteria
+
+Max wait
+
+Fail action
+
+Telegram severity
+
+1. HF build complete
+
+runtime.stage == RUNNING
+
+15 min
+
+Keep PR open · Telegram FATAL
+
+🔴 FATAL
+
+2. Health endpoint
+
+GET /health → 200 + {status:ok}
+
+30s timeout
+
+Close PR + delete Space
+
+Silent log
+
+3. Schema valid
+
+POST minimal payload → expected output schema
+
+60s
+
+Close PR + delete Space
+
+Silent log
+
+4. Error handling
+
+POST invalid payload → 4xx not 500
+
+30s
+
+Close PR + delete Space
+
+Silent log
+
+5. OOM safety
+
+POST 10MB payload → Space survives
+
+120s
+
+Close PR + delete Space
+
+Silent log
+
+6. Concurrency
+
+3 simultaneous POST → all 200
+
+60s
+
+WARN in comment, still merge
+
+⚠ WARN only
+
+7. Latency p95
+
+p95 < 30s (configurable per type)
+
+3 requests
+
+WARN only, still merge
+
+⚠ WARN only
+
+
+
+GitHub Actions Workflows (4 files)
+
+Workflow file
+
+Trigger
+
+What it does
+
+deploy.yml
+
+push to main branch
+
+SSH to Azure VM · git pull · systemctl restart openclaw · verify gateway up
+
+validate-pr.yml
+
+pull_request opened
+
+Extract Space URL from PR body · POST doctor /validate · post verdict comment · on pass: gh pr merge · on fail: close PR + call HF API delete
+
+keepalive.yml
+
+schedule: every 20h
+
+GET /health on all 7 Spaces · log results · Telegram WARN if any non-200
+
+revert.yml
+
+workflow_dispatch (manual OR doctor trigger)
+
+git revert HEAD~1 · push to main · triggers deploy.yml
+
+
+
+Existing Repos / References
+
+Repo / Resource
+
+What to take from it
+
+Adapt / skip
+
+GitHub Actions deploy via SSH
+
+https://github.com/appleboy/ssh-action
+
+appleboy/ssh-action: the standard action for SSHing to a server and running commands from GitHub Actions.
+
+Use as-is: appleboy/ssh-action@master · Provide host, username, key as GH secrets
+
+GitHub Actions auto-merge
+
+https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/automatically-merging-a-pull-request
+
+gh pr merge --squash --auto built into gh CLI. Available in Actions without extra action.
+
+Requires branch protection rule with doctor as required status check
+
+Portkey-AI/gateway (doctor test pattern reference)
+
+https://github.com/Portkey-AI/gateway
+
+Shows how to build a gateway health check system. Reference for the POST /validate endpoint test flow pattern.
+
+Reference only — don't fork the gateway itself
+
+
+
+Docs and References
+
+Reference
+
+URL
+
+Why needed
+
+GitHub Actions syntax
+
+https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions
+
+on: pull_request types, schedule, workflow_dispatch syntax
+
+gh CLI in Actions
+
+https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/using-github-cli-in-workflows
+
+gh pr merge, gh pr close commands
+
+HF Spaces runtime API
+
+https://huggingface.co/api/spaces/{repo_id}
+
+Poll runtime.stage for RUNNING state in doctor
+
+HF Hub delete repo
+
+https://huggingface.co/docs/huggingface_hub/en/package_reference/hf_api#huggingface_hub.HfApi.delete_repo
+
+delete_repo() for cleaning up failed Spaces
+
+appleboy/ssh-action
+
+https://github.com/appleboy/ssh-action
+
+SSH deploy action — industry standard
+
+
+
+
+
+
+PART 7 — Telegram Control Panel
+
+BotFather setup · sendMessage notifications · getUpdates command polling · two-way control · shared by all parts
+
+
+
+Boundaries — what this part owns
+
+✅  THIS PART DOES
+
+🚫  THIS PART DOES NOT
+
+One Telegram bot created via @BotFather
+
+Does NOT set up any agent workspace
+
+BOT_TOKEN and CHAT_ID obtained and verified
+
+Does NOT configure the gateway
+
+notify.py helper: sendMessage with severity levels
+
+Bot sends messages but does NOT make LLM calls itself
+
+getUpdates polling daemon (systemd service on VM: 30s interval)
+
+Polling daemon runs separately from OpenClaw process
+
+Command dispatcher: approve/close/revert/status/pause/resume/whoami
+
+Does NOT handle authentication beyond chat_id check
+
+BOT_TOKEN + CHAT_ID added to: VM env, all HF Space secrets, GH Actions secrets
+
+Does NOT store chat history — fire-and-forget notifications only
+
+Incoming message chat_id validation (security — only your chat_id acts)
+
+
+
+
+
+Status Contract
+
+ENV VAR / CONTRACT
+
+What it is
+
+BOT_TOKEN
+
+Token from @BotFather — format: 123456789:ABCdef...
+
+CHAT_ID
+
+Your personal Telegram user_id — obtained via getUpdates after messaging bot
+
+TELEGRAM_NOTIFY_URL
+
+https://api.telegram.org/bot{BOT_TOKEN}/sendMessage — pre-built in notify.py
+
+
+
+Two-Way Command Contract (what polling daemon acts on)
+
+You send
+
+Daemon does
+
+Which part executes
+
+"approve"
+
+Calls: POST https://api.github.com/repos/{owner}/{repo}/pulls/{pr_num}/merge
+
+Part 6 (GitHub API via requests)
+
+"close"
+
+Calls: PATCH /pulls/{pr_num} {state:closed} + DELETE /repos/{owner}/{spaces-repo}/contents/{space-name}
+
+Part 6 (GitHub API)
+
+"revert"
+
+Calls: POST /actions/workflows/revert.yml/dispatches {ref:main}
+
+Part 6 (triggers revert.yml)
+
+"status"
+
+Queries: Snowflake credits (SF_PAT) + Space /health + git rev-parse HEAD + active sessions
+
+Parts 1,2,4,5
+
+"pause"
+
+Writes to VM: echo '0' > /tmp/builder_paused — BUILDER checks this file before self-build
+
+Part 8 (BUILDER reads flag)
+
+"resume"
+
+Deletes /tmp/builder_paused
+
+Part 8
+
+"whoami"
+
+Reads openclaw.json + space_registry table → formats status reply
+
+Parts 2,5
+
+
+
+notify.py — shared library (installed on VM + all HF Spaces)
+
+Function
+
+Signature
+
+Notes
+
+notify_info
+
+notify(text, silent=True)
+
+Daily digests, successful deploys — no buzz
+
+notify_warn
+
+notify_warn(text)
+
+Credit low, Space unhealthy — normal buzz
+
+notify_fatal
+
+notify_fatal(text, pr_url=None)
+
+NEEDS_HUMAN events — urgent buzz, shows PR link
+
+notify_status
+
+notify_status(data_dict)
+
+whoami command response — formats as table
+
+
+
+Docs and References
+
+Reference
+
+URL
+
+Why needed
+
+Telegram Bot API
+
+https://core.telegram.org/bots/api
+
+sendMessage, getUpdates, disable_notification flag
+
+BotFather
+
+https://t.me/BotFather
+
+Create bot, get token, set commands menu
+
+Get chat_id
+
+https://api.telegram.org/bot{TOKEN}/getUpdates
+
+Call after messaging bot — parse result[0].message.chat.id
+
+python-telegram-bot
+
+https://python-telegram-bot.readthedocs.io/
+
+Library if you want event-based updates instead of polling (optional)
+
+
+
+
+
+
+PART 8 — Builder Self-Growing Loop
+
+BUILDER agent · gap detection · Codespace SSH build · HF deploy · doctor PR · auto-register new tools
+
+
+
+Boundaries — what this part owns
+
+✅  THIS PART DOES
+
+🚫  THIS PART DOES NOT
+
+BUILDER agent workspace (from Part 3, extended here)
+
+Does NOT push to main directly (always PR → doctor → auto-merge)
+
+Gap detection: reads MEMORY.md for 'gap:X:N failures' pattern
+
+Does NOT exec commands directly on the VM (only via gh cs ssh)
+
+Space spec writer: generates app.py + Dockerfile + requirements.txt
+
+Does NOT manage databases (Part 5)
+
+GitHub Codespace wake/poll/stop via REST API (gh CLI on VM)
+
+Does NOT configure the doctor-space itself (Part 6)
+
+SSH into Codespace via 'gh cs ssh --command'
+
+BUILDER cannot modify its own SOUL.md or AGENTS.md
+
+HF Space create + upload via huggingface_hub
+
+Max 1 active build cycle at a time (check /tmp/builder_building flag)
+
+PR creation with Space URL + spec + test payloads in body
+
+Respects /tmp/builder_paused flag set by Telegram 'pause' command
+
+Post-merge monitoring: poll new Space /health for 10min
+
+
+
+git revert on post-merge failure
+
+
+
+DEPLOY-VALIDATOR sub-agent (spawned during deploy validation)
+
+
+
+
+
+Status Contract
+
+ENV VAR / CONTRACT
+
+What it is
+
+CODESPACE_REPO
+
+github.com/yourusername/openclaw-codespace-builder (template repo for Codespaces)
+
+WORKERS_REPO
+
+github.com/yourusername/openclaw-hf-workers (where BUILDER opens PRs)
+
+CODESPACE_NAME
+
+Reused Codespace name (e.g. yourusername-openclaw-codespace-builder-abc123)
+
+HF_SPACES_USERNAME
+
+Your HuggingFace username — used in Space naming: {username}/worker-{type}-{ts}
+
+
+
+Full Build Loop — 14 Steps
+
+Step
+
+Actor
+
+Inputs consumed
+
+Action
+
+Outputs
+
+1
+
+NEXUS (observes)
+
+Task failure logs
+
+Writes gap entry to MEMORY.md after 3 failures in 7 days
+
+gap:{type}:{count} in MEMORY.md
+
+2
+
+NEXUS → BUILDER
+
+Gap entry from MEMORY.md
+
+sessions_spawn BUILDER with gap description
+
+BUILDER session starts
+
+3
+
+BUILDER
+
+Gap description
+
+Check /tmp/builder_paused + /tmp/builder_building (abort if set)
+
+Proceeds or aborts cleanly
+
+4
+
+BUILDER + Codestral
+
+Gap type + past failures from Cortex Search
+
+Write spec: app.py skeleton, Dockerfile, requirements.txt, test payloads to workspace/tmp/
+
+Spec files in workspace/tmp/
+
+5
+
+BUILDER
+
+CODESPACE_REPO, GH_PAT
+
+POST /repos/{owner}/{repo}/codespaces OR start existing → poll state=Available
+
+Codespace SSH hostname
+
+6
+
+BUILDER via gh cs ssh
+
+Spec files + Space name
+
+scp spec files → Codespace · run tests · build Docker image · fix errors iteratively
+
+Test results
+
+7
+
+BUILDER
+
+HF_TOKEN, Space name
+
+create_repo() + upload_file() for app.py + Dockerfile
+
+Space URL (building)
+
+8
+
+BUILDER
+
+Codespace name
+
+POST /user/codespaces/{name}/stop
+
+Codespace stopped
+
+9
+
+BUILDER
+
+Space URL, spec, WORKERS_REPO
+
+Open PR on WORKERS_REPO with Space URL + spec + test payloads in body
+
+PR number
+
+10
+
+GH Actions → doctor
+
+PR body
+
+Extract URL · poll HF for RUNNING · run 7 tests · post verdict
+
+Pass/Fail verdict in PR comment
+
+11a (pass)
+
+GH Actions
+
+Verdict = pass
+
+gh pr merge --squash → deploy.yml restarts OpenClaw
+
+New tool live
+
+11b (fail)
+
+GH Actions
+
+Verdict = fail
+
+Close PR · delete HF Space · extract failure reason
+
+Failure reason string
+
+12 (fail path)
+
+BUILDER
+
+Failure reason
+
+Write to MEMORY.md: 'build-failure:{type}:{reason}'
+
+Next attempt will use this context
+
+13 (pass path)
+
+doctor-space
+
+Merged Space URL
+
+Poll /health every 60s for 10min · if unhealthy → git revert commit
+
+Post-merge stability confirmed
+
+
+
+Existing Repos to Reference
+
+Repo / Resource
+
+What to take from it
+
+Adapt / skip
+
+GitHub Codespaces REST API
+
+https://docs.github.com/en/rest/codespaces
+
+Create, start, stop, list Codespaces programmatically. BUILDER uses these endpoints directly.
+
+Read: POST /repos/{owner}/{repo}/codespaces · GET /user/codespaces/{name} · POST /{name}/start · POST /{name}/stop
+
+huggingface_hub Python library
+
+https://github.com/huggingface/huggingface_hub
+
+create_repo(repo_type='space') + upload_file() + delete_repo(). Everything BUILDER needs for HF deploy.
+
+pip install huggingface_hub · HfApi().create_repo(..., space_sdk='docker') · upload_file() for each file
+
+gh CLI cs commands
+
+https://cli.github.com/manual/gh_codespace_ssh
+
+gh cs ssh -c {name} --command 'cmd' — non-interactive Codespace SSH. This is BUILDER's exec primitive.
+
+gh cs ssh -c codespace-name --command 'cd /workspace && python test.py'
+
+democra-ai/HuggingClaw (self-build pattern reference)
+
+https://huggingface.co/spaces/democra-ai/HuggingClaw
+
+HuggingClaw has a heartbeat + self-modification pattern. Reference for how OpenClaw agents write config files and schedule tasks autonomously.
+
+Reference the HEARTBEAT.md + WORKING.md pattern · Don't use HuggingClaw itself
+
+
+
+Safety Rules (HARD — cannot be overridden)
+
+BUILDER never pushes directly to main — ALWAYS via PR. This is enforced by branch protection (require PR + doctor check).
+
+BUILDER checks /tmp/builder_paused before starting any build cycle. Telegram 'pause' command sets this file.
+
+BUILDER checks /tmp/builder_building at start and end of each cycle (mutex). Prevents concurrent builds.
+
+Space names must include timestamp suffix: {username}/worker-{type}-{unix_ts} — prevents naming collisions.
+
+BUILDER cannot modify SOUL.md, AGENTS.md, or openclaw.json directly — these are in BUILDER's tool deny list.
+
+If Codespace exceeds 30 minutes of usage, BUILDER stops it even if the build is incomplete (budget protection).
+
+
+
+Docs and References
+
+Reference
+
+URL
+
+Why needed
+
+GitHub Codespaces REST API
+
+https://docs.github.com/en/rest/codespaces
+
+Full API for create/start/stop/poll — used by BUILDER
+
+gh CLI codespace commands
+
+https://cli.github.com/manual/gh_codespace
+
+gh cs ssh --command · gh cs create · gh cs stop
+
+huggingface_hub API
+
+https://huggingface.co/docs/huggingface_hub/en/package_reference/hf_api
+
+HfApi create_repo, upload_file, delete_repo methods
+
+HF Spaces runtime API
+
+https://huggingface.co/api/spaces/{repo_id}
+
+Poll runtime.stage for RUNNING state
+
+GitHub Codespace Secrets API
+
+https://docs.github.com/en/rest/codespaces/secrets
+
+Inject HF_TOKEN as Codespace secret before SSH
+
+OpenClaw sessions_spawn
+
+https://docs.openclaw.ai/tools/sessions
+
+Sub-agent spawn syntax for DEPLOY-VALIDATOR
+
+
+
+
+
+
+Quick Reference — Complete ENV VAR Map
+
+
+
+All variables that need to flow between parts. Set these as: Azure VM /etc/environment · HF Space Secrets · CF Worker Secrets · GH Actions Secrets.
+
+
+
+Variable
+
+Set in Part
+
+Consumed by Parts
+
+Where to store
+
+ROUTER_URL
+
+1
+
+2, 3, 4
+
+VM env + GH Actions secret
+
+ROUTER_SECRET
+
+1
+
+2, 3, 4
+
+VM env + GH Actions secret + all HF Space Secrets
+
+CODESTRAL_KEY_1/2/3
+
+1 (CF Secrets)
+
+1 (router only)
+
+CF Worker Secrets only
+
+VM_IP
+
+2
+
+6, 7
+
+GH Actions secret
+
+GATEWAY_TOKEN
+
+2
+
+3, 7
+
+VM env
+
+BOT_TOKEN
+
+7
+
+2, 4, 6, 8
+
+VM env + all HF Space Secrets + GH Actions secret
+
+CHAT_ID
+
+7
+
+2, 4, 6, 8
+
+VM env + all HF Space Secrets + GH Actions secret
+
+WORKER_SECRET
+
+4
+
+2, 3 (openclaw.json tools), 4, 6
+
+VM env + all HF Space Secrets
+
+LLM_WORKER_URL + others (×7)
+
+4
+
+2, 3
+
+VM env
+
+REDIS_REST_URL + TOKEN
+
+5
+
+2, 3, 5
+
+VM env
+
+NEON_DATABASE_URL
+
+5
+
+2, 3, 5
+
+VM env
+
+MONGODB_URI
+
+5
+
+2, 3, 5
+
+VM env
+
+SF_ACCOUNT + SF_PAT
+
+5
+
+2, 3, 5, 1 (router)
+
+VM env + CF Worker Secrets
+
+AZURE_STORAGE_CONNECTION_STRING
+
+5
+
+2, 5
+
+VM env
+
+GH_PAT
+
+6
+
+2 (BUILDER), 6
+
+VM env + GH Actions secret
+
+DOCTOR_SPACE_URL
+
+6
+
+2, 8
+
+VM env
+
+CODESPACE_REPO + WORKERS_REPO
+
+8
+
+8 (BUILDER only)
+
+VM env
+
+HF_TOKEN
+
+4, 8
+
+4, 8
+
+VM env + Codespace Secrets (via API)
+
+
+
+Recommended Build Order
+
+
+
+Session
+
+Parts to build
+
+Why this order
+
+Test when done
+
+Session 1 (2–4h)
+
+Part 1: CF Router
+
+Foundation — everything routes through this. Build and verify before touching the VM.
+
+curl -H 'Authorization: Bearer secret' https://your-router.workers.dev/v1/models → returns model list
+
+Session 2 (3–5h)
+
+Part 2: Azure VM + Gateway
+
+VM needs the router URL. Set up VM, point openclaw.json at router, verify gateway starts.
+
+curl https://yourdomain.me/v1/models → proxied through Nginx to Gateway to Router
+
+Session 3 (1–2h)
+
+Part 7: Telegram
+
+Quick win. Test notifications before building complex parts so you get alerts during later sessions.
+
+Send 'status' in Telegram → bot replies
+
+Session 4 (6–10h)
+
+Part 4: HF Worker Spaces
+
+Build all 7 Spaces. Time-consuming but fully independent. doctor-space must be last and always-warm.
+
+curl -H 'X-Worker-Token: secret' https://space.hf.space/health → 200 on each
+
+Session 5 (3–5h)
+
+Part 5: Memory Stack
+
+Create all 6 DB accounts, init schemas, test KEEPER cron manually once.
+
+python mem_client.py test → all 6 DBs respond
+
+Session 6 (3–5h)
+
+Part 3: Agent Workspaces
+
+Write all 5 SOUL.md files, update openclaw.json, restart gateway. Tests now use real agents.
+
+openclaw agents list → shows all 5 · openclaw chat --agent nexus 'hello' → NEXUS responds
+
+Session 7 (4–6h)
+
+Part 6: Doctor + CI/CD
+
+Wire GitHub Actions. Test full deploy pipeline with a dummy PR.
+
+Open test PR → doctor runs → auto-merges → VM restarts → Telegram notification received
+
+Session 8 (5–8h)
+
+Part 8: Builder Loop
+
+Build last — requires everything else live. Test with a simple Space (just echo endpoint).
+
+Tell NEXUS 'we need an echo worker' → full build cycle → new Space live → Telegram INFO notification
+
+Page   ·  Build each part independently  ·  Integrate via ENV VAR contracts  ·  March 2026

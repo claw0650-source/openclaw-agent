@@ -1,0 +1,130 @@
+{
+  "agents": {
+    "list": [
+      {
+        "id": "nexus",
+        "workspace": "~/.openclaw/workspace-nexus",
+        "model": "anthropic/claude-sonnet-4-6",
+        "subagents": {
+          "allowAgents": ["coder", "researcher", "builder", "keeper"]
+        },
+        "tools": {
+          "allow": [
+            "sessions_spawn",
+            "sessions_list",
+            "sessions_history",
+            "read",
+            "snowflake_search",
+            "telegram",
+            "cf_health"
+          ],
+          "deny": [
+            "exec",
+            "bash",
+            "write",
+            "edit",
+            "apply_patch",
+            "browser",
+            "browser_hf",
+            "embed_hf",
+            "pdf_hf",
+            "canvas"
+          ]
+        }
+      },
+      {
+        "id": "coder",
+        "workspace": "~/.openclaw/workspace-coder",
+        "model": "mistral/codestral-latest",
+        "tools": {
+          "allow": [
+            "exec",
+            "bash",
+            "write",
+            "read",
+            "codestral_fim",
+            "code_sandbox_hf"
+          ],
+          "deny": [
+            "browser_hf",
+            "embed_hf",
+            "pdf_hf",
+            "snowflake_write",
+            "neon_write",
+            "redis_write",
+            "telegram",
+            "sessions_spawn"
+          ]
+        }
+      },
+      {
+        "id": "researcher",
+        "workspace": "~/.openclaw/workspace-researcher",
+        "model": "fireworks/qwen3-235b-a22b-instruct",
+        "tools": {
+          "allow": [
+            "browser_hf",
+            "embed_hf",
+            "pdf_hf",
+            "read",
+            "snowflake_search"
+          ],
+          "deny": [
+            "exec",
+            "bash",
+            "write",
+            "edit",
+            "apply_patch",
+            "sessions_spawn",
+            "snowflake_write",
+            "neon_write",
+            "redis_write"
+          ]
+        }
+      },
+      {
+        "id": "keeper",
+        "workspace": "~/.openclaw/workspace-keeper",
+        "model": "snowflake/mistral-7b",
+        "tools": {
+          "allow": [
+            "read",
+            "snowflake_search",
+            "snowflake_write",
+            "neon_write",
+            "redis_write"
+          ],
+          "deny": [
+            "exec",
+            "bash",
+            "browser",
+            "browser_hf",
+            "canvas",
+            "sessions_spawn"
+          ]
+        }
+      },
+      {
+        "id": "builder",
+        "workspace": "~/.openclaw/workspace-builder",
+        "model": "snowflake/llama3.3-70b",
+        "tools": {
+          "allow": [
+            "read",
+            "write",
+            "exec",
+            "github_api",
+            "hf_deploy",
+            "telegram",
+            "sessions_spawn"
+          ],
+          "deny": [
+            "browser_hf",
+            "embed_hf",
+            "pdf_hf"
+          ]
+        }
+      }
+    ]
+  }
+}

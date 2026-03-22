@@ -1,0 +1,28 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c \":*)",
+      "Bash(\"/c/Users/dell/desktop files/h1/FASG_agent/part1-router/wrangler.toml\":*)",
+      "Bash(\"/c/Users/dell/desktop files/h1/FASG_agent/part1-router/wrangler.secrets.txt\":*)",
+      "Bash(\"/c/Users/dell/desktop files/h1/FASG_agent/part1-router/README.md\":*)",
+      "Bash(/c/Users/dell/AppData/Local/Microsoft/WindowsApps/python3 --version)",
+      "Read(//c/Users/dell/anaconda3/**)",
+      "Read(//c/Users/dell/anaconda3/envs//**)",
+      "Bash(tee \"/c/Users/dell/desktop:*)",
+      "Bash(echo \"exit=$?\")",
+      "Bash(/c/Users/dell/anaconda3/python.exe -c \":*)",
+      "Bash(/c/Users/dell/anaconda3/python.exe -c \"import sys; print\\(sys.stdin.read\\(\\)\\)\")",
+      "Bash(chmod 600 /c/Users/dell/Downloads/claw_key.pem)",
+      "Bash(icacls /c/Users/dell/Downloads/claw_key.pem)",
+      "Bash(ssh:*)",
+      "Bash(scp:*)",
+      "Bash(__NEW_LINE_c0811e76a20c58da__ echo:*)",
+      "Bash(python3 /tmp/fix2.py)",
+      "Bash(gh auth:*)",
+      "Bash(gh api:*)",
+      "Bash(gh repo:*)",
+      "Bash(cat:*)",
+      "Bash(\"C:/Users/dell/desktop files/h1/FASG_agent/.gitignore\")"
+    ]
+  }
+}

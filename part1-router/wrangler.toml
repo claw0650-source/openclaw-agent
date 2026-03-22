@@ -1,0 +1,18 @@
+name = "openclaw-llm-router"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+
+# Never put secret values here ÃÃÃÂ¢ all via `wrangler secret put`
+
+[[kv_namespaces]]
+binding = "COOLDOWNS"
+id = "0d121a04e99c497a850288a4a188fe9d"
+preview_id = "92b99edfdfdc4bc28108e162e928e0c0"
+
+[build]
+command = "npm run build"
+
+[dev]
+port = 8787
+local_protocol = "http"

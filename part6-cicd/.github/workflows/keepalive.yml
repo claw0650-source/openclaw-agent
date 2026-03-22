@@ -1,0 +1,75 @@
+# keepalive.yml - Runs every 20 hours - pings all HF Space /health endpoints
+# HF Spaces sleep after 48h idle; this keeps them warm.
+# If any Space fails health check: sends Telegram WARN notification.
+
+name: Keepalive - Ping All Spaces
+
+on:
+  schedule:
+    # Every 20 hours using offset minute to distribute load
+    - cron: '7 */20 * * *'
+  workflow_dispatch:
+
+jobs:
+  keepalive:
+    name: Ping all HF Spaces
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: llm-worker
+            url_secret: LLM_WORKER_URL
+          - name: pdf-worker
+            url_secret: PDF_WORKER_URL
+          - name: embed-worker
+            url_secret: EMBED_WORKER_URL
+          - name: browser-worker
+            url_secret: BROWSER_WORKER_URL
+          - name: code-sandbox
+            url_secret: CODE_SANDBOX_URL
+          - name: media-worker
+            url_secret: MEDIA_WORKER_URL
+          - name: doctor-space
+            url_secret: DOCTOR_SPACE_URL
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ping ${{ matrix.name }}
+        id: ping
+        env:
+          WORKER_SECRET: ${{ secrets.WORKER_SECRET }}
+          SPACE_NAME: ${{ matrix.name }}
+        run: |
+          SPACE_URL="${{ secrets[matrix.url_secret] }}"
+          if [ -z "$SPACE_URL" ]; then
+            echo "WARNING: $SPACE_NAME URL secret not configured, skipping"
+            echo "status=skipped" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          HTTP_CODE=$(curl -sf -o /dev/null -w "%{http_code}" \
+            --max-time 30 \
+            -H "X-Worker-Token: $WORKER_SECRET" \
+            "${SPACE_URL}/health" 2>/dev/null || echo "000")
+          echo "$SPACE_NAME /health -> HTTP $HTTP_CODE"
+          if [ "$HTTP_CODE" = "200" ]; then
+            echo "status=healthy" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=unhealthy" >> "$GITHUB_OUTPUT"
+            echo "http_code=$HTTP_CODE" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Notify Telegram on failure
+        if: steps.ping.outputs.status == 'unhealthy'
+        continue-on-error: true
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+          SPACE_NAME: ${{ matrix.name }}
+          HTTP_CODE: ${{ steps.ping.outputs.http_code }}
+        run: |
+          python3 scripts/notify_telegram.py warn \
+            "[WARN] Keepalive check FAILED: $SPACE_NAME returned HTTP $HTTP_CODE. Space may be sleeping or down."
