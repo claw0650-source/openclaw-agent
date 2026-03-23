@@ -1,6 +1,6 @@
 ---
 title: LLM Worker
-emoji: robot
+emoji: 🤖
 colorFrom: blue
 colorTo: purple
 sdk: docker
