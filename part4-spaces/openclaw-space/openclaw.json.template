@@ -1,0 +1,184 @@
+{
+  "meta": {
+    "lastTouchedVersion": "2026.3.13",
+    "lastTouchedAt": "2026-03-23T00:00:00.000Z"
+  },
+  "auth": {
+    "profiles": {
+      "huggingface:default": { "provider": "huggingface", "mode": "api_key" }
+    }
+  },
+  "models": {
+    "mode": "merge",
+    "providers": {
+      "cf-router": {
+        "baseUrl": "https://openclaw-llm-router.fasg-router.workers.dev/v1",
+        "apiKey": "${ROUTER_SECRET}",
+        "api": "openai-completions",
+        "models": [
+          { "id": "auto",              "name": "CF Router Auto"      },
+          { "id": "llama3.1-8b",      "name": "CF Llama 3.1 8B"     },
+          { "id": "llama3.3-70b",     "name": "CF Llama 3.3 70B"    },
+          { "id": "mistral-7b",       "name": "CF Mistral 7B"       },
+          { "id": "mistral-large2",   "name": "CF Mistral Large 2"  },
+          { "id": "codestral-latest", "name": "CF Codestral"        }
+        ]
+      },
+      "huggingface-1": {
+        "baseUrl": "https://api-inference.huggingface.co/v1",
+        "apiKey": "${HF_TOKEN}",
+        "api": "openai-completions",
+        "models": [
+          { "id": "meta-llama/Llama-3.1-8B-Instruct", "name": "HF Llama 3.1 8B" }
+        ]
+      },
+      "huggingface-2": {
+        "baseUrl": "https://api-inference.huggingface.co/v1",
+        "apiKey": "${HF_TOKEN}",
+        "api": "openai-completions",
+        "models": [
+          { "id": "mistralai/Mistral-7B-Instruct-v0.3", "name": "HF Mistral 7B" }
+        ]
+      },
+      "snowflake": {
+        "baseUrl": "https://${SF_ACCOUNT}.snowflakecomputing.com/api/v2/cortex/inference:complete",
+        "apiKey": "${SF_PAT}",
+        "api": "openai-completions",
+        "models": [
+          { "id": "llama3.1-8b",             "name": "Llama 3.1 8B (Snowflake)"  },
+          { "id": "llama3.1-70b",            "name": "Llama 3.1 70B (Snowflake)" },
+          { "id": "snowflake-llama-3.3-70b", "name": "Snowflake Llama 3.3 70B"   }
+        ]
+      }
+    }
+  },
+  "agents": {
+    "defaults": {
+      "model": {
+        "primary": "cf-router/auto",
+        "fallbacks": [
+          "cf-router/llama3.3-70b",
+          "snowflake/snowflake-llama-3.3-70b",
+          "snowflake/llama3.1-70b",
+          "huggingface-1/meta-llama/Llama-3.1-8B-Instruct"
+        ]
+      },
+      "workspace": "/app/workspaces/nexus",
+      "compaction": { "mode": "safeguard" }
+    },
+    "list": [
+      {
+        "id": "nexus",
+        "workspace": "/app/workspaces/nexus",
+        "model": {
+          "primary": "cf-router/auto",
+          "fallbacks": [
+            "cf-router/llama3.3-70b",
+            "snowflake/snowflake-llama-3.3-70b",
+            "snowflake/llama3.1-70b",
+            "huggingface-1/meta-llama/Llama-3.1-8B-Instruct",
+            "huggingface-2/mistralai/Mistral-7B-Instruct-v0.3"
+          ]
+        },
+        "subagents": { "allowAgents": ["coder", "researcher", "builder", "keeper"] },
+        "tools": {
+          "allow": ["sessions_spawn", "sessions_list", "sessions_history", "read",
+                    "snowflake_search", "telegram", "cf_health"],
+          "deny":  ["exec", "bash", "write", "edit", "apply_patch", "browser",
+                    "browser_hf", "embed_hf", "pdf_hf", "canvas"]
+        }
+      },
+      {
+        "id": "coder",
+        "workspace": "/app/workspaces/coder",
+        "model": {
+          "primary": "cf-router/codestral-latest",
+          "fallbacks": [
+            "cf-router/llama3.3-70b",
+            "snowflake/snowflake-llama-3.3-70b"
+          ]
+        },
+        "tools": {
+          "allow": ["exec", "bash", "write", "read", "codestral_fim", "code_sandbox_hf"],
+          "deny":  ["browser_hf", "embed_hf", "pdf_hf", "snowflake_write",
+                    "neon_write", "redis_write", "telegram", "sessions_spawn"]
+        }
+      },
+      {
+        "id": "researcher",
+        "workspace": "/app/workspaces/researcher",
+        "model": {
+          "primary": "cf-router/auto",
+          "fallbacks": [
+            "cf-router/llama3.3-70b",
+            "snowflake/snowflake-llama-3.3-70b"
+          ]
+        },
+        "tools": {
+          "allow": ["browser_hf", "embed_hf", "pdf_hf", "read", "snowflake_search"],
+          "deny":  ["exec", "bash", "write", "edit", "apply_patch", "sessions_spawn",
+                    "snowflake_write", "neon_write", "redis_write"]
+        }
+      },
+      {
+        "id": "keeper",
+        "workspace": "/app/workspaces/keeper",
+        "model": {
+          "primary": "cf-router/llama3.1-8b",
+          "fallbacks": [
+            "snowflake/llama3.1-8b",
+            "huggingface-2/mistralai/Mistral-7B-Instruct-v0.3"
+          ]
+        },
+        "tools": {
+          "allow": ["read", "snowflake_search", "snowflake_write", "neon_write", "redis_write"],
+          "deny":  ["exec", "bash", "browser", "browser_hf", "canvas", "sessions_spawn"]
+        }
+      },
+      {
+        "id": "builder",
+        "workspace": "/app/workspaces/builder",
+        "model": {
+          "primary": "cf-router/auto",
+          "fallbacks": [
+            "cf-router/llama3.3-70b",
+            "snowflake/snowflake-llama-3.3-70b"
+          ]
+        },
+        "tools": {
+          "allow": ["read", "write", "exec", "github_api", "hf_deploy", "telegram",
+                    "sessions_spawn"],
+          "deny":  ["browser_hf", "embed_hf", "pdf_hf"]
+        }
+      }
+    ]
+  },
+  "commands": {
+    "native": "auto",
+    "nativeSkills": "auto",
+    "restart": true,
+    "ownerDisplay": "raw"
+  },
+  "channels": {
+    "telegram": {
+      "enabled": true,
+      "dmPolicy": "open",
+      "allowFrom": ["*"],
+      "botToken": "${TELEGRAM_BOT_TOKEN}",
+      "groupPolicy": "open",
+      "streaming": "partial"
+    }
+  },
+  "gateway": {
+    "port": 7860,
+    "mode": "local",
+    "bind": "lan",
+    "controlUi": {
+      "allowedOrigins": ["*"]
+    },
+    "auth": {
+      "mode": "token",
+      "token": "${GATEWAY_TOKEN}"
+    }
+  }
+}
