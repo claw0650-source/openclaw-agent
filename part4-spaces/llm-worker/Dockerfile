@@ -1,27 +1,37 @@
-# LLM Worker Space - Qwen3-8B via llama.cpp
-# HuggingFace Space Dockerfile
-# Port 7860 exposed externally, llama-server runs on 8080 with Nginx auth wrapper
+FROM ollama/ollama:latest
 
-FROM ghcr.io/ggerganov/llama.cpp:server
-
-# Set working directory
 WORKDIR /app
 
-# Download model at build time (not runtime)
-RUN huggingface-cli download bartowski/Qwen3-8B-GGUF Qwen3-8B-Q4_K_M.gguf --local-dir /models
+# Performance tuning for 16GB HF CPU
+ENV OLLAMA_HOST=0.0.0.0:11434
+ENV OLLAMA_KEEP_ALIVE=24h
+ENV OLLAMA_NUM_PARALLEL=2
+ENV OLLAMA_MAX_LOADED_MODELS=1
+ENV OLLAMA_FLASH_ATTENTION=1
 
-# Install nginx for auth wrapper
-RUN apt-get update && apt-get install -y nginx && rm -rf /var/lib/apt/lists/*
+# Install Python for auth proxy
+RUN apt-get update && apt-get install -y python3 python3-pip curl && \
+    pip3 install --no-cache-dir fastapi uvicorn httpx --break-system-packages && \
+    rm -rf /var/lib/apt/lists/*
 
-# Nginx config - checks X-Worker-Token header before proxying to llama-server
-COPY nginx.conf /etc/nginx/nginx.conf
+# Pull model during build â cached in image layer
+RUN ollama serve & \
+    OLLAMA_PID=$! && \
+    sleep 8 && \
+    echo "Pulling qwen2.5:7b-instruct-q4_K_M..." && \
+    ollama pull qwen2.5:7b-instruct-q4_K_M && \
+    echo "Model pulled successfully" && \
+    kill $OLLAMA_PID && \
+    wait $OLLAMA_PID 2>/dev/null || true
 
-# Expose port 7860 (HF requirement)
+COPY auth_proxy.py /app/auth_proxy.py
+COPY start.sh /app/start.sh
+RUN chmod +x /app/start.sh
+
 EXPOSE 7860
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8080/health || exit 1
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
+    CMD curl -f http://localhost:7860/health || exit 1
 
-# Start nginx (which proxies to llama-server)
-CMD service nginx start && llama-server --model /models/Qwen3-8B-Q4_K_M.gguf --port 8080 --host 0.0.0.0 --ctx-size 32768
+ENTRYPOINT []
+CMD ["/bin/bash", "/app/start.sh"]
